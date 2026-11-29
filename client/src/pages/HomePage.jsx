@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../context/AuthContext.jsx';
 import { equipmentApi } from '../api/equipment.js';
 import { membershipApi } from '../api/membership.js';
@@ -71,6 +71,23 @@ export const HomePage = ({
     fetchLoungeData();
   }, []);
 
+  // Mobile-only: Keep main hero image stationary until Address (#location) enters viewport
+  const locationRef = useRef(null);
+  const [isLocationInView, setIsLocationInView] = useState(false);
+
+  useEffect(() => {
+    const el = locationRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        setIsLocationInView(entry.isIntersecting);
+      },
+      { threshold: 0.12 }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
   // Centralized dynamic rates from backend pricing rules (Fallbacks: PS5 Non-Exclusive ₹70, Exclusive ₹150, Pool ₹150)
   const ps5Pricing = pricingRules.find((p) => p.deviceType === 'PS5' && !p.game);
   const ps5RateRupees = ps5Pricing ? Math.round(ps5Pricing.amount / 100) : 70;
@@ -91,25 +108,29 @@ export const HomePage = ({
   const poolDevice = devices.find((d) => d.deviceType === 'POOL');
 
   return (
-    <div className="space-y-16 sm:space-y-24">
+    <div className="relative space-y-16 sm:space-y-24">
+      {/* Mobile-Only Stationary Hero Background (Stays fixed while scrolling until Address section enters) */}
+      <div
+        className={`lg:hidden fixed inset-x-0 top-16 bottom-0 z-0 pointer-events-none transition-opacity duration-500 ease-out ${
+          isLocationInView ? 'opacity-0' : 'opacity-100'
+        }`}
+        aria-hidden="true"
+      >
+        <img
+          src={heroPoster}
+          alt=""
+          loading="eager"
+          fetchPriority="high"
+          decoding="async"
+          className="w-full h-full object-cover object-center opacity-55 dark:opacity-50"
+        />
+        <div className="absolute inset-0 bg-gradient-to-b from-white/55 via-white/45 to-white/70 dark:from-[#171014]/55 dark:via-[#171014]/40 dark:to-[#171014]/70" />
+      </div>
+
       {/* ========================================================================= */}
       {/* 1. HERO SECTION WITH PROMINENT GAMING POSTER & READABLE CONTENT           */}
       {/* ========================================================================= */}
-      <section className="relative overflow-hidden rounded-3xl sm:rounded-[2.5rem] border border-slate-200 dark:border-[#851B2B]/40 bg-white dark:bg-[#171014] lg:bg-gradient-to-br lg:from-white lg:via-rose-50/60 lg:to-slate-50 lg:dark:from-[#171014] lg:dark:via-[#260D17] lg:dark:to-[#171014] shadow-xl dark:shadow-2xl min-h-[calc(100dvh-4rem-5.5rem-env(safe-area-inset-bottom))] md:min-h-0 flex flex-col justify-center">
-        {/* Mobile-Only Background Poster (Half-Transparent with Theme-Safe Readability Scrim) */}
-        <div className="lg:hidden absolute inset-0 pointer-events-none">
-          <img
-            src={heroPoster}
-            alt=""
-            aria-hidden="true"
-            loading="eager"
-            fetchPriority="high"
-            decoding="async"
-            className="w-full h-full object-cover object-center opacity-45 dark:opacity-45"
-          />
-          <div className="absolute inset-0 bg-gradient-to-b from-white/60 via-white/50 to-white/75 dark:from-[#171014]/60 dark:via-[#171014]/45 dark:to-[#171014]/75" />
-        </div>
-
+      <section className="relative z-10 overflow-hidden rounded-3xl sm:rounded-[2.5rem] border border-slate-200 dark:border-[#851B2B]/40 bg-transparent lg:bg-gradient-to-br lg:from-white lg:via-rose-50/60 lg:to-slate-50 lg:dark:from-[#171014] lg:dark:via-[#260D17] lg:dark:to-[#171014] shadow-xl dark:shadow-2xl min-h-[calc(100dvh-4rem-5.5rem-env(safe-area-inset-bottom))] md:min-h-0 flex flex-col justify-center">
         <div className="hidden lg:block absolute inset-0 dark:bg-[radial-gradient(circle_at_75%_40%,rgba(133,27,43,0.28),transparent_65%)] pointer-events-none" />
 
         <div className="relative z-10 w-full max-w-7xl mx-auto px-4 sm:px-8 lg:px-12 py-6 sm:py-14 lg:py-20">
@@ -205,7 +226,7 @@ export const HomePage = ({
       {/* ========================================================================= */}
       {/* 2. PRICING SECTION (CONSOLIDATED PRICING CARDS - THEME ADAPTIVE)          */}
       {/* ========================================================================= */}
-      <section id="pricing" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
+      <section id="pricing" className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
         <div className="text-center max-w-3xl mx-auto space-y-3">
           <div className="inline-flex items-center gap-1.5 text-xs font-bold font-heading text-[#851B2B] dark:text-[#D7FF00] uppercase tracking-widest">
             <Coins className="w-4 h-4" /> Transparent Lounge Rates
@@ -406,7 +427,7 @@ export const HomePage = ({
       {/* ========================================================================= */}
       {/* 3. MEMBERSHIP SECTION (PRESERVED PLANS & PRICING)                         */}
       {/* ========================================================================= */}
-      <section id="passes" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+      <section id="passes" className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <CustomerMembershipSection
           plans={plans}
           onSelectPlan={(plan) => {
@@ -420,15 +441,24 @@ export const HomePage = ({
       {/* ========================================================================= */}
       {/* 4. LOCATION & VENUE DETAILS (CONFIGURED BAJAGOLI VENUE)                   */}
       {/* ========================================================================= */}
-      <section id="location" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+      <section id="location" ref={locationRef} className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="relative overflow-hidden rounded-3xl bg-white dark:bg-[#260D17] border border-slate-200 dark:border-[#49202C] shadow-xl dark:shadow-2xl">
-          {/* Subtle lounge backdrop overlay */}
+          {/* Separate Address Section Background Image (Smooth transition on mobile viewport entry; standard static backdrop on desktop) */}
           <div
-            className="absolute inset-0 bg-cover bg-center opacity-5 dark:opacity-15 pointer-events-none"
-            style={{
-              backgroundImage: `url('https://images.unsplash.com/photo-1511882150382-421056c89033?q=80&w=2070&auto=format&fit=crop')`,
-            }}
-          />
+            className={`absolute inset-0 pointer-events-none transition-opacity duration-500 ease-out ${
+              isLocationInView ? 'opacity-100' : 'opacity-40 lg:opacity-100'
+            }`}
+            aria-hidden="true"
+          >
+            <img
+              src="https://images.unsplash.com/photo-1511882150382-421056c89033?q=80&w=2070&auto=format&fit=crop"
+              alt=""
+              loading="lazy"
+              decoding="async"
+              className="w-full h-full object-cover object-center opacity-25 dark:opacity-35 lg:opacity-10 lg:dark:opacity-20"
+            />
+            <div className="absolute inset-0 bg-gradient-to-b from-white/75 via-white/70 to-white/85 dark:from-[#260D17]/75 dark:via-[#260D17]/65 dark:to-[#260D17]/85 lg:from-white/85 lg:to-white/90 lg:dark:from-[#260D17]/80 lg:dark:to-[#260D17]/90" />
+          </div>
 
           <div className="relative z-10 p-6 sm:p-10 grid grid-cols-1 md:grid-cols-3 gap-8">
             {/* Address */}
