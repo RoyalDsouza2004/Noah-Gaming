@@ -13,54 +13,21 @@ import ActivityLog from '../models/ActivityLog.js';
 import Refund from '../models/Refund.js';
 import { TIMEZONE } from '../config/constants.js';
 import { parseISTDateTime, formatISTDate } from '../utils/timeSlots.js';
-import { calculateRevenueMetrics } from './revenue.service.js';
+import { calculateRevenueMetrics, getISTDateBoundaries } from './revenue.service.js';
 
 /**
  * Standardizes date range filtering using Indian Standard Time (Asia/Kolkata).
- * Default operating window: 10:00 to 23:00 IST (13 operating hours per day).
+ * Delegates to getISTDateBoundaries so all analytics and revenue reports share identical IST boundaries.
  */
 export function getISTDateRange(range = '30d', customStart = null, customEnd = null) {
-  const now = new Date();
-  const todayISTStr = formatISTDate(now);
-
-  let startISTStr = todayISTStr;
-  let endISTStr = todayISTStr;
-
-  if (range === 'today') {
-    startISTStr = todayISTStr;
-    endISTStr = todayISTStr;
-  } else if (range === '7d') {
-    const past = new Date(now.getTime() - 6 * 24 * 60 * 60 * 1000);
-    startISTStr = formatISTDate(past);
-    endISTStr = todayISTStr;
-  } else if (range === '30d') {
-    const past = new Date(now.getTime() - 29 * 24 * 60 * 60 * 1000);
-    startISTStr = formatISTDate(past);
-    endISTStr = todayISTStr;
-  } else if (range === '6m') {
-    const past = new Date(now.getTime() - 180 * 24 * 60 * 60 * 1000);
-    startISTStr = formatISTDate(past);
-    endISTStr = todayISTStr;
-  } else if (range === '1y') {
-    const past = new Date(now.getTime() - 365 * 24 * 60 * 60 * 1000);
-    startISTStr = formatISTDate(past);
-    endISTStr = todayISTStr;
-  } else if (range === 'all') {
-    startISTStr = '2020-01-01';
-    endISTStr = '2099-12-31';
-  } else if (range === 'custom' && customStart && customEnd) {
-    startISTStr = customStart;
-    endISTStr = customEnd;
-  }
-
-  const startUTC = range === 'all' ? new Date(0) : parseISTDateTime(startISTStr, '00:00');
-  const endUTC = range === 'all' ? new Date(Date.now() + 365 * 24 * 60 * 60 * 1000) : parseISTDateTime(endISTStr, '23:59:59');
+  const bounds = getISTDateBoundaries(range, customStart, customEnd);
+  const { startISTStr, endISTStr, startUTC, endUTC, todayISTStr, range: resolvedRange } = bounds;
 
   const diffMs = Math.max(0, endUTC.getTime() - startUTC.getTime());
   const dayCount = Math.max(1, Math.round(diffMs / (24 * 60 * 60 * 1000)));
 
   return {
-    range,
+    range: resolvedRange,
     startISTStr,
     endISTStr,
     startUTC,
@@ -86,20 +53,41 @@ export async function getDashboardKPIs() {
     bookingCounts,
     todayBookingCounts,
     customerCounts,
-    activeMembershipsCount,
-    pendingPaymentsAgg,
+    activePassCustomerIds,
+    allPassCustomerIds,
+    outstandingBookingsAgg,
+    pendingGatewayAgg,
+    physicalDevices,
+    stationBookingAgg,
+    stationPaymentAgg,
   ] = await Promise.all([
     calculateRevenueMetrics({ range: 'all_time' }),
     calculateRevenueMetrics({ range: 'today' }),
     calculateRevenueMetrics({ range: '7d' }),
     calculateRevenueMetrics({ range: 'this_month' }),
-    // Bookings Status Counts
+    // Bookings Status Counts (exclude unpaid PENDING holds from operational totals)
     Booking.aggregate([
+      { $match: { bookingStatus: { $in: ['CONFIRMED', 'COMPLETED', 'CANCELLED'] } } },
       {
         $group: {
           _id: null,
           total: { $sum: 1 },
           confirmed: { $sum: { $cond: [{ $eq: ['$bookingStatus', 'CONFIRMED'] }, 1, 0] } },
+          upcoming: {
+            $sum: {
+              $cond: [
+                {
+                  $and: [
+                    { $eq: ['$bookingStatus', 'CONFIRMED'] },
+                    { $eq: ['$sessionStatus', 'SCHEDULED'] },
+                    { $gte: ['$startAt', now] },
+                  ],
+                },
+                1,
+                0,
+              ],
+            },
+          },
           completed: { $sum: { $cond: [{ $eq: ['$bookingStatus', 'COMPLETED'] }, 1, 0] } },
           cancelled: { $sum: { $cond: [{ $eq: ['$bookingStatus', 'CANCELLED'] }, 1, 0] } },
           activeSessions: {
@@ -119,48 +107,153 @@ export async function getDashboardKPIs() {
         },
       },
     ]),
-    // Today's Bookings
-    Booking.countDocuments({ bookingDate: todayISTStr }),
+    // Today's Bookings (excluding unpaid PENDING holds)
+    Booking.countDocuments({
+      bookingDate: todayISTStr,
+      bookingStatus: { $in: ['CONFIRMED', 'COMPLETED', 'CANCELLED'] },
+    }),
     // Registered Customers
     User.countDocuments({ role: 'customer' }),
-    // Active Memberships (unique pass holders)
+    // Active Memberships (unique customer pass holders currently valid)
     MembershipSubscription.distinct('customer', {
       status: 'ACTIVE',
       expirationDate: { $gte: now },
-    }).then((ids) => ids.length),
-    // Pending Payments
+    }),
+    // All customers who ever held a membership
+    MembershipSubscription.distinct('customer', {
+      status: { $in: ['ACTIVE', 'EXPIRED', 'CANCELLED', 'UPGRADED'] },
+    }),
+    // Outstanding / Pending Customer Dues (confirmed/completed bookings with remaining balance)
+    Booking.aggregate([
+      {
+        $match: {
+          bookingStatus: { $in: ['CONFIRMED', 'COMPLETED'] },
+          balanceRemaining: { $gt: 0 },
+        },
+      },
+      { $group: { _id: null, count: { $sum: 1 }, totalPaise: { $sum: '$balanceRemaining' } } },
+    ]),
+    // Uncompleted Gateway Pending Orders (for reference)
     Payment.aggregate([
       { $match: { paymentStatus: 'PENDING' } },
       { $group: { _id: null, count: { $sum: 1 }, totalPaise: { $sum: '$amount' } } },
     ]),
+    // Physical Devices for Station Stats
+    Device.find({}).sort({ deviceCode: 1 }).lean(),
+    // Station-level Booking Stats (all-time non-cancelled, non-pending)
+    Booking.aggregate([
+      { $match: { bookingStatus: { $in: ['CONFIRMED', 'COMPLETED'] } } },
+      {
+        $group: {
+          _id: '$device',
+          bookingsCount: { $sum: 1 },
+          bookedHours: { $sum: '$duration' },
+          todayBookingsCount: {
+            $sum: { $cond: [{ $eq: ['$bookingDate', todayISTStr] }, 1, 0] },
+          },
+          activeSessionsCount: {
+            $sum: {
+              $cond: [
+                {
+                  $or: [
+                    { $eq: ['$sessionStatus', 'ACTIVE'] },
+                    { $eq: ['$sessionStatus', 'EXTENDED'] },
+                  ],
+                },
+                1,
+                0,
+              ],
+            },
+          },
+        },
+      },
+    ]),
+    // Station-level Collected Net Revenue from Payment
+    Payment.aggregate([
+      {
+        $match: {
+          paymentStatus: { $in: ['PAID', 'PARTIALLY_PAID', 'PARTIALLY_REFUNDED'] },
+          booking: { $ne: null },
+        },
+      },
+      {
+        $lookup: {
+          from: 'bookings',
+          localField: 'booking',
+          foreignField: '_id',
+          as: 'bookingDoc',
+        },
+      },
+      { $unwind: '$bookingDoc' },
+      {
+        $group: {
+          _id: '$bookingDoc.device',
+          netPaise: {
+            $sum: {
+              $max: [0, { $subtract: ['$amount', { $ifNull: ['$refundedAmount', 0] }] }],
+            },
+          },
+          paymentsCount: { $sum: 1 },
+        },
+      },
+    ]),
   ]);
+
+  const activeSet = new Set(activePassCustomerIds.map((id) => String(id)));
+  const activeMembershipsCount = activeSet.size;
+  const expiredMembershipsCount = allPassCustomerIds.filter(
+    (id) => !activeSet.has(String(id))
+  ).length;
 
   const grossAllTime = allTimeMetrics.grossCollectedPaise;
   const refundsAllTime = allTimeMetrics.refundsDeductedPaise;
   const netRevenuePaise = allTimeMetrics.netCollectedPaise;
+  const onlineRevenuePaise = allTimeMetrics.channels?.online?.paise || 0;
+  const offlineRevenuePaise = allTimeMetrics.channels?.offline?.paise || 0;
 
-  const grossToday = todayMetrics.grossCollectedPaise;
-  const refundsToday = todayMetrics.refundsDeductedPaise;
   const netTodayPaise = todayMetrics.netCollectedPaise;
-
-  const grossWeek = weekMetrics.grossCollectedPaise;
-  const refundsWeek = weekMetrics.refundsDeductedPaise;
   const netWeekPaise = weekMetrics.netCollectedPaise;
-
-  const grossMonth = monthMetrics.grossCollectedPaise;
-  const refundsMonth = monthMetrics.refundsDeductedPaise;
   const netMonthPaise = monthMetrics.netCollectedPaise;
 
   const bCounts = bookingCounts[0] || {
     total: 0,
     confirmed: 0,
+    upcoming: 0,
     completed: 0,
     cancelled: 0,
     activeSessions: 0,
   };
 
-  const pendingCount = pendingPaymentsAgg[0]?.count || 0;
-  const pendingAmountPaise = pendingPaymentsAgg[0]?.totalPaise || 0;
+  const outstandingCount = outstandingBookingsAgg[0]?.count || 0;
+  const outstandingAmountPaise = outstandingBookingsAgg[0]?.totalPaise || 0;
+  const pendingGatewayCount = pendingGatewayAgg[0]?.count || 0;
+  const pendingGatewayAmountPaise = pendingGatewayAgg[0]?.totalPaise || 0;
+
+  const stationBookingMap = new Map(
+    stationBookingAgg.map((s) => [String(s._id), s])
+  );
+  const stationPaymentMap = new Map(
+    stationPaymentAgg.map((s) => [String(s._id), s])
+  );
+
+  const stationStats = physicalDevices.map((dev) => {
+    const bStat = stationBookingMap.get(String(dev._id)) || {};
+    const pStat = stationPaymentMap.get(String(dev._id)) || {};
+    const revPaise = pStat.netPaise || 0;
+    return {
+      deviceId: dev._id,
+      deviceCode: dev.deviceCode,
+      deviceName: dev.name,
+      deviceType: dev.deviceType,
+      status: dev.status,
+      bookingsCount: bStat.bookingsCount || 0,
+      todayBookingsCount: bStat.todayBookingsCount || 0,
+      activeSessionsCount: bStat.activeSessionsCount || 0,
+      bookedHours: Math.round((bStat.bookedHours || 0) * 10) / 10,
+      revenuePaise: revPaise,
+      revenueRupees: revPaise / 100,
+    };
+  });
 
   return {
     revenue: {
@@ -172,6 +265,16 @@ export async function getDashboardKPIs() {
       weekRevenueRupees: netWeekPaise / 100,
       monthRevenuePaise: netMonthPaise,
       monthRevenueRupees: netMonthPaise / 100,
+      onlineRevenuePaise,
+      onlineRevenueRupees: onlineRevenuePaise / 100,
+      offlineRevenuePaise,
+      offlineRevenueRupees: offlineRevenuePaise / 100,
+      todayOnlineRevenueRupees: todayMetrics.channels?.online?.rupees || 0,
+      todayOfflineRevenueRupees: todayMetrics.channels?.offline?.rupees || 0,
+      monthOnlineRevenueRupees: monthMetrics.channels?.online?.rupees || 0,
+      monthOfflineRevenueRupees: monthMetrics.channels?.offline?.rupees || 0,
+      bookingRevenueRupees: allTimeMetrics.splits?.booking?.rupees || 0,
+      membershipRevenueRupees: allTimeMetrics.splits?.membership?.rupees || 0,
       grossCollectionsPaise: grossAllTime,
       grossCollectionsRupees: grossAllTime / 100,
       totalRefundsPaise: refundsAllTime,
@@ -180,6 +283,7 @@ export async function getDashboardKPIs() {
     bookings: {
       totalBookings: bCounts.total,
       todayBookings: todayBookingCounts,
+      upcomingBookings: bCounts.upcoming,
       activeSessions: bCounts.activeSessions,
       completedSessions: bCounts.completed,
       cancelledBookings: bCounts.cancelled,
@@ -188,12 +292,16 @@ export async function getDashboardKPIs() {
     customers: {
       registeredCustomers: customerCounts,
       activeMemberships: activeMembershipsCount,
+      expiredMemberships: expiredMembershipsCount,
     },
     pendingPayments: {
-      count: pendingCount,
-      amountPaise: pendingAmountPaise,
-      amountRupees: pendingAmountPaise / 100,
+      count: outstandingCount,
+      amountPaise: outstandingAmountPaise,
+      amountRupees: outstandingAmountPaise / 100,
+      pendingGatewayCount,
+      pendingGatewayAmountRupees: pendingGatewayAmountPaise / 100,
     },
+    stationStats,
     kpis: {
       totalRevenuePaise: netRevenuePaise,
       totalRevenueRupees: netRevenuePaise / 100,
@@ -203,18 +311,26 @@ export async function getDashboardKPIs() {
       weekRevenueRupees: netWeekPaise / 100,
       monthRevenuePaise: netMonthPaise,
       monthRevenueRupees: netMonthPaise / 100,
+      onlineRevenuePaise,
+      onlineRevenueRupees: onlineRevenuePaise / 100,
+      offlineRevenuePaise,
+      offlineRevenueRupees: offlineRevenuePaise / 100,
       grossCollectionsPaise: grossAllTime,
       grossCollectionsRupees: grossAllTime / 100,
       totalRefundsPaise: refundsAllTime,
       totalRefundsRupees: refundsAllTime / 100,
       totalBookings: bCounts.total,
       todayBookings: todayBookingCounts,
+      upcomingBookings: bCounts.upcoming,
       activeSessions: bCounts.activeSessions,
       completedSessions: bCounts.completed,
       cancelledBookings: bCounts.cancelled,
       confirmedBookings: bCounts.confirmed,
       registeredCustomers: customerCounts,
       activeMemberships: activeMembershipsCount,
+      expiredMemberships: expiredMembershipsCount,
+      outstandingCount,
+      outstandingAmountRupees: outstandingAmountPaise / 100,
     },
   };
 }
@@ -235,35 +351,37 @@ export async function getRevenueAnalytics({ range = '30d', startDate, endDate })
 
   const [
     grossAgg,
-    refundsAgg,
     membershipAgg,
     advanceAgg,
     outstandingAgg,
     dailyTrendsAgg,
   ] = await Promise.all([
-    // Gross Collections in range
+    // Gross Collections & Partial Refunds in range (never double-deducts REFUNDED payments)
     Payment.aggregate([
       { $match: paidMatch },
       {
         $group: {
           _id: null,
           totalPaise: { $sum: '$amount' },
-          count: { $sum: 1 },
-        },
-      },
-    ]),
-    // Refunds in range
-    Refund.aggregate([
-      {
-        $match: {
-          status: 'COMPLETED',
-          createdAt: { $gte: startUTC, $lte: endUTC },
-        },
-      },
-      {
-        $group: {
-          _id: null,
-          totalPaise: { $sum: '$amount' },
+          refundsPaise: { $sum: { $ifNull: ['$refundedAmount', 0] } },
+          onlineNetPaise: {
+            $sum: {
+              $cond: [
+                { $eq: ['$paymentGateway', 'RAZORPAY'] },
+                { $max: [0, { $subtract: ['$amount', { $ifNull: ['$refundedAmount', 0] }] }] },
+                0,
+              ],
+            },
+          },
+          offlineNetPaise: {
+            $sum: {
+              $cond: [
+                { $ne: ['$paymentGateway', 'RAZORPAY'] },
+                { $max: [0, { $subtract: ['$amount', { $ifNull: ['$refundedAmount', 0] }] }] },
+                0,
+              ],
+            },
+          },
           count: { $sum: 1 },
         },
       },
@@ -281,12 +399,14 @@ export async function getRevenueAnalytics({ range = '30d', startDate, endDate })
       {
         $group: {
           _id: '$paymentPurpose',
-          totalPaise: { $sum: '$amount' },
+          totalPaise: {
+            $sum: { $max: [0, { $subtract: ['$amount', { $ifNull: ['$refundedAmount', 0] }] }] },
+          },
           count: { $sum: 1 },
         },
       },
     ]),
-    // Advance Payments (e.g. GTA 6 advance payments)
+    // Advance Payments (e.g. GTA 6 / Exclusive 50% advance payments)
     Payment.aggregate([
       {
         $match: {
@@ -297,7 +417,9 @@ export async function getRevenueAnalytics({ range = '30d', startDate, endDate })
       {
         $group: {
           _id: null,
-          totalPaise: { $sum: '$amount' },
+          totalPaise: {
+            $sum: { $max: [0, { $subtract: ['$amount', { $ifNull: ['$refundedAmount', 0] }] }] },
+          },
           count: { $sum: 1 },
         },
       },
@@ -348,8 +470,10 @@ export async function getRevenueAnalytics({ range = '30d', startDate, endDate })
   ]);
 
   const grossCollectionsPaise = grossAgg[0]?.totalPaise || 0;
-  const totalRefundsPaise = refundsAgg[0]?.totalPaise || 0;
+  const totalRefundsPaise = grossAgg[0]?.refundsPaise || 0;
   const netCollectionsPaise = Math.max(0, grossCollectionsPaise - totalRefundsPaise);
+  const onlineRevenuePaise = grossAgg[0]?.onlineNetPaise || 0;
+  const offlineRevenuePaise = grossAgg[0]?.offlineNetPaise || 0;
   const outstandingPaise = outstandingAgg[0]?.totalPaise || 0;
   const advancePaise = advanceAgg[0]?.totalPaise || 0;
 
@@ -383,6 +507,10 @@ export async function getRevenueAnalytics({ range = '30d', startDate, endDate })
     totalRefundsRupees: totalRefundsPaise / 100,
     netCollectionsPaise,
     netCollectionsRupees: netCollectionsPaise / 100,
+    onlineRevenuePaise,
+    onlineRevenueRupees: onlineRevenuePaise / 100,
+    offlineRevenuePaise,
+    offlineRevenueRupees: offlineRevenuePaise / 100,
     outstandingBalancesPaise: outstandingPaise,
     outstandingBalancesRupees: outstandingPaise / 100,
     advancePaymentsPaise: advancePaise,
@@ -479,8 +607,11 @@ export async function getRevenueByDevice({ range = '30d', startDate, endDate }) 
   const membershipAgg = await Payment.aggregate([
     {
       $match: {
-        paymentStatus: { $in: ['PAID', 'PARTIALLY_PAID'] },
-        createdAt: { $gte: startUTC, $lte: endUTC },
+        paymentStatus: { $in: ['PAID', 'PARTIALLY_PAID', 'PARTIALLY_REFUNDED'] },
+        $or: [
+          { paidAt: { $gte: startUTC, $lte: endUTC } },
+          { paidAt: null, createdAt: { $gte: startUTC, $lte: endUTC } },
+        ],
         paymentPurpose: {
           $in: ['MEMBERSHIP_NEW', 'MEMBERSHIP_RENEWAL', 'MEMBERSHIP_UPGRADE'],
         },
@@ -662,6 +793,8 @@ export async function getRevenueByPaymentMethod({ range = '30d', startDate, endD
     cashCount = 0;
   let counterUpiPaise = 0,
     counterUpiCount = 0;
+  let counterCardPaise = 0,
+    counterCardCount = 0;
   let razorpayUpiPaise = 0,
     razorpayUpiCount = 0;
   let cardsPaise = 0,
@@ -673,7 +806,7 @@ export async function getRevenueByPaymentMethod({ range = '30d', startDate, endD
   let onlineTotalPaise = 0;
 
   methodAgg.forEach((item) => {
-    const net = Math.max(0, item.totalPaise - item.refundsPaise);
+    const net = Math.max(0, item.totalPaise - (item.refundsPaise || 0));
     const { gateway, method } = item._id;
 
     if (gateway === 'OFFLINE_CASH' || method === 'CASH') {
@@ -683,6 +816,10 @@ export async function getRevenueByPaymentMethod({ range = '30d', startDate, endD
     } else if (gateway === 'OFFLINE_COUNTER_UPI' || method === 'COUNTER_UPI') {
       counterUpiPaise += net;
       counterUpiCount += item.count;
+      offlineTotalPaise += net;
+    } else if (gateway === 'OFFLINE_CARD') {
+      counterCardPaise += net;
+      counterCardCount += item.count;
       offlineTotalPaise += net;
     } else if (gateway === 'RAZORPAY') {
       onlineTotalPaise += net;
@@ -697,6 +834,7 @@ export async function getRevenueByPaymentMethod({ range = '30d', startDate, endD
         otherCount += item.count;
       }
     } else {
+      offlineTotalPaise += net;
       otherPaise += net;
       otherCount += item.count;
     }
@@ -718,6 +856,17 @@ export async function getRevenueByPaymentMethod({ range = '30d', startDate, endD
         amountRupees: counterUpiPaise / 100,
         count: counterUpiCount,
       },
+      ...(counterCardPaise > 0 || counterCardCount > 0
+        ? [
+            {
+              method: 'Card (Counter POS)',
+              type: 'OFFLINE',
+              amountPaise: counterCardPaise,
+              amountRupees: counterCardPaise / 100,
+              count: counterCardCount,
+            },
+          ]
+        : []),
       {
         method: 'Razorpay UPI',
         type: 'ONLINE',
@@ -767,6 +916,7 @@ export async function getBookingAnalytics({ range = '30d', startDate, endDate })
 
   const matchCondition = {
     bookingDate: { $gte: startISTStr, $lte: endISTStr },
+    bookingStatus: { $in: ['CONFIRMED', 'COMPLETED', 'CANCELLED'] },
   };
 
   const [
@@ -1007,12 +1157,12 @@ export async function getDeviceUtilization({ range = '30d', startDate, endDate }
   // Retrieve physical devices
   const physicalDevices = await Device.find({}).sort({ deviceCode: 1 });
 
-  // Get bookings per device in range
+  // Get bookings per device in range (confirmed/completed only)
   const bookingAgg = await Booking.aggregate([
     {
       $match: {
         bookingDate: { $gte: startISTStr, $lte: endISTStr },
-        bookingStatus: { $ne: 'CANCELLED' },
+        bookingStatus: { $in: ['CONFIRMED', 'COMPLETED'] },
       },
     },
     {
@@ -1020,7 +1170,6 @@ export async function getDeviceUtilization({ range = '30d', startDate, endDate }
         _id: '$device',
         totalBookedHours: { $sum: '$duration' },
         bookingsCount: { $sum: 1 },
-        totalAmountPaidPaise: { $sum: '$amountPaid' },
         activeHours: {
           $sum: {
             $cond: [
@@ -1034,6 +1183,37 @@ export async function getDeviceUtilization({ range = '30d', startDate, endDate }
               0,
             ],
           },
+        },
+      },
+    },
+  ]);
+
+  // Actual collected net revenue per device from Payment in range
+  const devicePaymentAgg = await Payment.aggregate([
+    {
+      $match: {
+        paymentStatus: { $in: ['PAID', 'PARTIALLY_PAID', 'PARTIALLY_REFUNDED'] },
+        $or: [
+          { paidAt: { $gte: startUTC, $lte: endUTC } },
+          { paidAt: null, createdAt: { $gte: startUTC, $lte: endUTC } },
+        ],
+        booking: { $ne: null },
+      },
+    },
+    {
+      $lookup: {
+        from: 'bookings',
+        localField: 'booking',
+        foreignField: '_id',
+        as: 'bookingDoc',
+      },
+    },
+    { $unwind: '$bookingDoc' },
+    {
+      $group: {
+        _id: '$bookingDoc.device',
+        totalRevenuePaise: {
+          $sum: { $max: [0, { $subtract: ['$amount', { $ifNull: ['$refundedAmount', 0] }] }] },
         },
       },
     },
@@ -1056,9 +1236,12 @@ export async function getDeviceUtilization({ range = '30d', startDate, endDate }
     ) || {
       totalBookedHours: 0,
       bookingsCount: 0,
-      totalAmountPaidPaise: 0,
       activeHours: 0,
     };
+    const pData = devicePaymentAgg.find(
+      (p) => p._id && p._id.toString() === dev._id.toString()
+    );
+    const totalRevenuePaise = pData?.totalRevenuePaise || 0;
 
     // Calculate maintenance downtime hours within window
     let downtimeHours = 0;
@@ -1096,8 +1279,8 @@ export async function getDeviceUtilization({ range = '30d', startDate, endDate }
       bookedHours,
       activeHours: Math.round(bData.activeHours * 10) / 10,
       utilizationPercentage: utilizationPct,
-      totalRevenuePaise: bData.totalAmountPaidPaise,
-      totalRevenueRupees: bData.totalAmountPaidPaise / 100,
+      totalRevenuePaise,
+      totalRevenueRupees: totalRevenuePaise / 100,
       bookingsCount: bData.bookingsCount,
     };
   });
@@ -1113,78 +1296,124 @@ export async function getDeviceUtilization({ range = '30d', startDate, endDate }
  * 8. Game Performance Analytics
  */
 export async function getGamePerformance({ range = '30d', startDate, endDate, deviceId }) {
-  const { startISTStr, endISTStr } = getISTDateRange(range, startDate, endDate);
+  const { startISTStr, endISTStr, startUTC, endUTC } = getISTDateRange(range, startDate, endDate);
 
   const matchCondition = {
     bookingDate: { $gte: startISTStr, $lte: endISTStr },
-    bookingStatus: { $ne: 'CANCELLED' },
+    bookingStatus: { $in: ['CONFIRMED', 'COMPLETED'] },
   };
 
   if (deviceId && mongoose.Types.ObjectId.isValid(deviceId)) {
     matchCondition.device = new mongoose.Types.ObjectId(deviceId);
   }
 
-  const performanceAgg = await Booking.aggregate([
-    { $match: matchCondition },
-    {
-      $lookup: {
-        from: 'games',
-        localField: 'game',
-        foreignField: '_id',
-        as: 'gameDoc',
-      },
-    },
-    {
-      $lookup: {
-        from: 'devices',
-        localField: 'device',
-        foreignField: '_id',
-        as: 'deviceDoc',
-      },
-    },
-    {
-      $project: {
-        duration: 1,
-        amountPaid: 1,
-        totalAmount: 1,
-        gameId: { $arrayElemAt: ['$gameDoc._id', 0] },
-        gameName: {
-          $ifNull: [{ $arrayElemAt: ['$gameDoc.name', 0] }, 'Standard Play / Pool'],
+  const [performanceAgg, gamePaymentAgg] = await Promise.all([
+    Booking.aggregate([
+      { $match: matchCondition },
+      {
+        $lookup: {
+          from: 'games',
+          localField: 'game',
+          foreignField: '_id',
+          as: 'gameDoc',
         },
-        isExclusive: {
-          $ifNull: [{ $arrayElemAt: ['$gameDoc.isExclusive', 0] }, false],
-        },
-        deviceCode: { $arrayElemAt: ['$deviceDoc.deviceCode', 0] },
-        deviceName: { $arrayElemAt: ['$deviceDoc.name', 0] },
       },
-    },
-    {
-      $group: {
-        _id: {
-          gameId: '$gameId',
-          gameName: '$gameName',
-          isExclusive: '$isExclusive',
+      {
+        $lookup: {
+          from: 'devices',
+          localField: 'device',
+          foreignField: '_id',
+          as: 'deviceDoc',
         },
-        totalHours: { $sum: '$duration' },
-        bookingsCount: { $sum: 1 },
-        totalRevenuePaise: { $sum: '$amountPaid' },
-        devicesPlayedOn: { $addToSet: '$deviceName' },
       },
-    },
-    { $sort: { totalRevenuePaise: -1 } },
+      {
+        $project: {
+          duration: 1,
+          gameId: { $arrayElemAt: ['$gameDoc._id', 0] },
+          gameName: {
+            $ifNull: [{ $arrayElemAt: ['$gameDoc.name', 0] }, 'Standard Play / Pool'],
+          },
+          isExclusive: {
+            $ifNull: [{ $arrayElemAt: ['$gameDoc.isExclusive', 0] }, false],
+          },
+          deviceName: { $arrayElemAt: ['$deviceDoc.name', 0] },
+        },
+      },
+      {
+        $group: {
+          _id: {
+            gameId: '$gameId',
+            gameName: '$gameName',
+            isExclusive: '$isExclusive',
+          },
+          totalHours: { $sum: '$duration' },
+          bookingsCount: { $sum: 1 },
+          devicesPlayedOn: { $addToSet: '$deviceName' },
+        },
+      },
+    ]),
+    Payment.aggregate([
+      {
+        $match: {
+          paymentStatus: { $in: ['PAID', 'PARTIALLY_PAID', 'PARTIALLY_REFUNDED'] },
+          $or: [
+            { paidAt: { $gte: startUTC, $lte: endUTC } },
+            { paidAt: null, createdAt: { $gte: startUTC, $lte: endUTC } },
+          ],
+          booking: { $ne: null },
+        },
+      },
+      {
+        $lookup: {
+          from: 'bookings',
+          localField: 'booking',
+          foreignField: '_id',
+          as: 'bookingDoc',
+        },
+      },
+      { $unwind: '$bookingDoc' },
+      ...(deviceId && mongoose.Types.ObjectId.isValid(deviceId)
+        ? [{ $match: { 'bookingDoc.device': new mongoose.Types.ObjectId(deviceId) } }]
+        : []),
+      {
+        $lookup: {
+          from: 'games',
+          localField: 'bookingDoc.game',
+          foreignField: '_id',
+          as: 'gameDoc',
+        },
+      },
+      {
+        $group: {
+          _id: {
+            $ifNull: [{ $arrayElemAt: ['$gameDoc.name', 0] }, 'Standard Play / Pool'],
+          },
+          totalRevenuePaise: {
+            $sum: { $max: [0, { $subtract: ['$amount', { $ifNull: ['$refundedAmount', 0] }] }] },
+          },
+        },
+      },
+    ]),
   ]);
 
-  return performanceAgg.map((g) => ({
-    gameId: g._id.gameId,
-    gameName: g._id.gameName,
-    isExclusive: g._id.isExclusive,
-    isGTA6: g._id.gameName === 'GTA 6',
-    totalHours: Number(g.totalHours.toFixed(1)),
-    bookingsCount: g.bookingsCount,
-    totalRevenuePaise: g.totalRevenuePaise,
-    totalRevenueRupees: g.totalRevenuePaise / 100,
-    devicesPlayedOn: g.devicesPlayedOn,
-  }));
+  const revMap = new Map(gamePaymentAgg.map((r) => [r._id, r.totalRevenuePaise]));
+
+  return performanceAgg
+    .map((g) => {
+      const revPaise = revMap.get(g._id.gameName) || 0;
+      return {
+        gameId: g._id.gameId,
+        gameName: g._id.gameName,
+        isExclusive: g._id.isExclusive,
+        isGTA6: g._id.gameName === 'GTA 6',
+        totalHours: Number(g.totalHours.toFixed(1)),
+        bookingsCount: g.bookingsCount,
+        totalRevenuePaise: revPaise,
+        totalRevenueRupees: revPaise / 100,
+        devicesPlayedOn: g.devicesPlayedOn,
+      };
+    })
+    .sort((a, b) => b.totalRevenuePaise - a.totalRevenuePaise);
 }
 
 /**
@@ -1235,7 +1464,7 @@ export async function getCustomerAnalytics({ range = '30d', startDate, endDate }
     await User.find({ _id: { $in: expiredCustomerIds }, role: 'customer' }).distinct('_id')
   ).length;
 
-  // 2. Top Customers by spending
+  // 2. Top Customers by spending (net collected after refunds)
   const topSpendersAgg = await Payment.aggregate([
     {
       $match: {
@@ -1245,7 +1474,9 @@ export async function getCustomerAnalytics({ range = '30d', startDate, endDate }
     {
       $group: {
         _id: '$customer',
-        totalSpentPaise: { $sum: '$amount' },
+        totalSpentPaise: {
+          $sum: { $max: [0, { $subtract: ['$amount', { $ifNull: ['$refundedAmount', 0] }] }] },
+        },
         paymentsCount: { $sum: 1 },
         lastPaymentAt: { $max: { $ifNull: ['$paidAt', '$createdAt'] } },
       },
@@ -1358,25 +1589,35 @@ export async function getCustomerAnalytics({ range = '30d', startDate, endDate }
     };
   });
 
-  // Calculate active customers in period (had at least 1 booking)
+  // Calculate active customers in period (had at least 1 confirmed/completed booking)
   const activeCustomerIds = await Booking.distinct('customer', {
     bookingDate: { $gte: startISTStr, $lte: endISTStr },
-    bookingStatus: { $ne: 'CANCELLED' },
+    bookingStatus: { $in: ['CONFIRMED', 'COMPLETED'] },
   });
 
   const activeCustomersCount = activeCustomerIds.length;
   const inactiveCustomersCount = Math.max(0, totalCustomers - activeCustomersCount);
 
-  // Overall spending averages
+  // Overall spending averages (net collected after refunds)
   const overallPaymentAgg = await Payment.aggregate([
-    { $match: { paymentStatus: { $in: ['PAID', 'PARTIALLY_PAID'] } } },
-    { $group: { _id: null, totalPaise: { $sum: '$amount' }, count: { $sum: 1 } } },
+    { $match: { paymentStatus: { $in: ['PAID', 'PARTIALLY_PAID', 'PARTIALLY_REFUNDED'] } } },
+    {
+      $group: {
+        _id: null,
+        totalPaise: {
+          $sum: { $max: [0, { $subtract: ['$amount', { $ifNull: ['$refundedAmount', 0] }] }] },
+        },
+        count: { $sum: 1 },
+      },
+    },
   ]);
 
   const totalPaise = overallPaymentAgg[0]?.totalPaise || 0;
   const avgSpendPaise = totalCustomers > 0 ? Math.round(totalPaise / totalCustomers) : 0;
 
-  const totalBookingsCount = await Booking.countDocuments({ bookingStatus: { $ne: 'CANCELLED' } });
+  const totalBookingsCount = await Booking.countDocuments({
+    bookingStatus: { $in: ['CONFIRMED', 'COMPLETED'] },
+  });
   const avgSessions = totalCustomers > 0 ? Number((totalBookingsCount / totalCustomers).toFixed(1)) : 0;
 
   return {
@@ -1422,21 +1663,29 @@ export async function getMembershipAnalytics({ range = '30d', startDate, endDate
     MembershipSubscription.countDocuments({}),
     // Active
     MembershipSubscription.countDocuments({ status: 'ACTIVE', expirationDate: { $gte: new Date() } }),
-    // Expired
-    MembershipSubscription.countDocuments({ status: 'EXPIRED' }),
+    // Expired (explicit EXPIRED or past expirationDate)
+    MembershipSubscription.countDocuments({
+      $or: [
+        { status: 'EXPIRED' },
+        { status: 'ACTIVE', expirationDate: { $lt: new Date() } },
+      ],
+    }),
     // Suspended
     MembershipSubscription.countDocuments({ status: 'SUSPENDED' }),
     // Upgrades
     MembershipUpgrade.countDocuments({ status: 'COMPLETED' }),
-    // Plan sales and revenue
+    // Plan sales and revenue (net collected after refunds)
     Payment.aggregate([
       {
         $match: {
-          paymentStatus: { $in: ['PAID', 'PARTIALLY_PAID'] },
+          paymentStatus: { $in: ['PAID', 'PARTIALLY_PAID', 'PARTIALLY_REFUNDED'] },
           paymentPurpose: {
             $in: ['MEMBERSHIP_NEW', 'MEMBERSHIP_RENEWAL', 'MEMBERSHIP_UPGRADE'],
           },
-          createdAt: { $gte: startUTC, $lte: endUTC },
+          $or: [
+            { paidAt: { $gte: startUTC, $lte: endUTC } },
+            { paidAt: null, createdAt: { $gte: startUTC, $lte: endUTC } },
+          ],
         },
       },
       {
@@ -1455,7 +1704,9 @@ export async function getMembershipAnalytics({ range = '30d', startDate, endDate
               $ifNull: [{ $arrayElemAt: ['$planDoc.name', 0] }, 'Gaming Pass'],
             },
           },
-          totalPaise: { $sum: '$amount' },
+          totalPaise: {
+            $sum: { $max: [0, { $subtract: ['$amount', { $ifNull: ['$refundedAmount', 0] }] }] },
+          },
           salesCount: { $sum: 1 },
         },
       },
@@ -1476,9 +1727,12 @@ export async function getMembershipAnalytics({ range = '30d', startDate, endDate
 
   const totalSalesPaise = planSalesAgg.reduce((acc, p) => acc + p.totalPaise, 0);
   const renewalCount = await Payment.countDocuments({
-    paymentStatus: { $in: ['PAID', 'PARTIALLY_PAID'] },
+    paymentStatus: { $in: ['PAID', 'PARTIALLY_PAID', 'PARTIALLY_REFUNDED'] },
     paymentPurpose: 'MEMBERSHIP_RENEWAL',
-    createdAt: { $gte: startUTC, $lte: endUTC },
+    $or: [
+      { paidAt: { $gte: startUTC, $lte: endUTC } },
+      { paidAt: null, createdAt: { $gte: startUTC, $lte: endUTC } },
+    ],
   });
 
   const renewalRate =
@@ -1572,13 +1826,25 @@ export async function getReceptionistPerformance({ range = '30d', startDate, end
     },
   ]);
 
-  // Payments collected by staff at counter
+  // Payments collected by staff at counter (net after refunds)
   const paymentsAgg = await Payment.aggregate([
     {
       $match: {
-        paymentStatus: { $in: ['PAID', 'PARTIALLY_PAID'] },
-        createdAt: { $gte: startUTC, $lte: endUTC },
+        paymentStatus: { $in: ['PAID', 'PARTIALLY_PAID', 'PARTIALLY_REFUNDED'] },
+        $or: [
+          { paidAt: { $gte: startUTC, $lte: endUTC } },
+          { paidAt: null, createdAt: { $gte: startUTC, $lte: endUTC } },
+        ],
         collectedBy: { $ne: null },
+      },
+    },
+    {
+      $project: {
+        collectedBy: 1,
+        paymentGateway: 1,
+        netAmount: {
+          $max: [0, { $subtract: ['$amount', { $ifNull: ['$refundedAmount', 0] }] }],
+        },
       },
     },
     {
@@ -1588,7 +1854,7 @@ export async function getReceptionistPerformance({ range = '30d', startDate, end
           $sum: {
             $cond: [
               { $in: ['$paymentGateway', ['OFFLINE_CASH', 'CASH']] },
-              '$amount',
+              '$netAmount',
               0,
             ],
           },
@@ -1597,12 +1863,12 @@ export async function getReceptionistPerformance({ range = '30d', startDate, end
           $sum: {
             $cond: [
               { $in: ['$paymentGateway', ['OFFLINE_COUNTER_UPI', 'COUNTER_UPI']] },
-              '$amount',
+              '$netAmount',
               0,
             ],
           },
         },
-        totalPaise: { $sum: '$amount' },
+        totalPaise: { $sum: '$netAmount' },
         paymentsCount: { $sum: 1 },
       },
     },
@@ -1733,9 +1999,14 @@ export async function getFinancialPaymentReports({
 }) {
   const { startUTC, endUTC } = getISTDateRange(range, startDate, endDate);
 
-  const query = {
-    createdAt: { $gte: startUTC, $lte: endUTC },
+  const dateFilter = {
+    $or: [
+      { paidAt: { $gte: startUTC, $lte: endUTC } },
+      { paidAt: null, createdAt: { $gte: startUTC, $lte: endUTC } },
+    ],
   };
+
+  const query = { ...dateFilter };
 
   if (status) {
     query.paymentStatus = status.toUpperCase();
@@ -1753,19 +2024,22 @@ export async function getFinancialPaymentReports({
       .populate('customer', 'name email phone')
       .populate('booking', 'bookingId bookingDate startTime endTime bookingStatus')
       .populate('collectedBy', 'name email')
-      .sort({ createdAt: -1 })
+      .sort({ paidAt: -1, createdAt: -1 })
       .skip(skip)
       .limit(pageSize)
       .lean(),
     Payment.countDocuments(query),
     // Status breakdown in range
     Payment.aggregate([
-      { $match: { createdAt: { $gte: startUTC, $lte: endUTC } } },
+      { $match: dateFilter },
       {
         $group: {
           _id: '$paymentStatus',
           count: { $sum: 1 },
           totalPaise: { $sum: '$amount' },
+          netPaise: {
+            $sum: { $max: [0, { $subtract: ['$amount', { $ifNull: ['$refundedAmount', 0] }] }] },
+          },
         },
       },
     ]),
@@ -1793,9 +2067,9 @@ export async function getFinancialPaymentReports({
   };
 
   statusSummaryAgg.forEach((s) => {
-    if (s._id === 'PAID') {
-      summary.paidPaise = s.totalPaise;
-      summary.paidCount = s.count;
+    if (s._id === 'PAID' || s._id === 'PARTIALLY_PAID' || s._id === 'PARTIALLY_REFUNDED') {
+      summary.paidPaise += s.netPaise ?? s.totalPaise;
+      summary.paidCount += s.count;
     } else if (s._id === 'PENDING') {
       summary.pendingPaise = s.totalPaise;
       summary.pendingCount = s.count;

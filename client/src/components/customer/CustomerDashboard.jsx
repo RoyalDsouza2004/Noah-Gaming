@@ -597,7 +597,7 @@ export const CustomerDashboard = ({ onOpenBooking, onOpenMyBookings, onClose, in
             <Coins className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
           </div>
           <div className="text-2xl font-black font-heading text-emerald-600 dark:text-emerald-400">
-            ₹{metrics?.totalSpentRupees || 0}
+            ₹{Number((metrics?.totalSpentRupees || 0).toFixed(2)).toLocaleString('en-IN')}
           </div>
           <div className="text-[10px] text-slate-400 dark:text-slate-500 font-mono">Verified lifetime transactions</div>
         </div>
@@ -1019,7 +1019,7 @@ export const CustomerDashboard = ({ onOpenBooking, onOpenMyBookings, onClose, in
                       {new Date(s.expirationDate).toLocaleDateString('en-IN')}
                     </td>
                     <td className="px-4 py-3 text-emerald-400 font-bold">
-                      ₹{(s.membershipPlan?.price || 0) / 100}
+                      ₹{((s.payment?.amount != null ? s.payment.amount : s.membershipPlan?.price || 0) / 100).toLocaleString('en-IN')}
                     </td>
                     <td className="px-4 py-3">
                       <span
@@ -1162,16 +1162,25 @@ export const CustomerDashboard = ({ onOpenBooking, onOpenMyBookings, onClose, in
                       </span>
                     </td>
                     <td className="px-4 py-3 font-bold text-emerald-400 text-sm">
-                      ₹{p.amount / 100}
+                      <span>₹{((p.amount || 0) / 100).toLocaleString('en-IN')}</span>
+                      {p.refundedAmount > 0 && (
+                        <span className="block text-[10px] text-rose-400 font-normal">
+                          -₹{(p.refundedAmount / 100).toLocaleString('en-IN')} refunded
+                        </span>
+                      )}
                     </td>
                     <td className="px-4 py-3 text-slate-300">
-                      {p.paidAt ? new Date(p.paidAt).toLocaleDateString('en-IN') : '—'}
+                      {(p.paidAt || p.createdAt) ? new Date(p.paidAt || p.createdAt).toLocaleDateString('en-IN') : '—'}
                     </td>
                     <td className="px-4 py-3">
                       <span
                         className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
                           p.paymentStatus === 'PAID'
                             ? 'bg-emerald-500/20 text-emerald-400'
+                            : p.paymentStatus === 'PARTIALLY_PAID' || p.paymentStatus === 'PARTIALLY_REFUNDED'
+                            ? 'bg-amber-500/20 text-amber-300'
+                            : p.paymentStatus === 'PENDING' || p.paymentStatus === 'PROCESSING'
+                            ? 'bg-slate-800 text-slate-300'
                             : 'bg-rose-500/20 text-rose-400'
                         }`}
                       >
@@ -1179,7 +1188,7 @@ export const CustomerDashboard = ({ onOpenBooking, onOpenMyBookings, onClose, in
                       </span>
                     </td>
                     <td className="px-4 py-3 text-right">
-                      {p.paymentStatus === 'PAID' || p.paymentStatus === 'PARTIALLY_REFUNDED' ? (
+                      {p.paymentStatus === 'PAID' || p.paymentStatus === 'PARTIALLY_PAID' || p.paymentStatus === 'PARTIALLY_REFUNDED' ? (
                         <div className="flex items-center justify-end gap-1.5">
                           <button
                             onClick={() => setActiveReceiptPaymentId(p.paymentId || p._id)}

@@ -1846,9 +1846,16 @@ export const ReceptionistDashboard = ({ onClose, initialTab = 'live', onTabChang
                             ₹{(b.totalAmount || 0) / 100}
                           </p>
                           {b.balanceRemaining > 0 ? (
-                            <span className="text-amber-400 text-[11px] font-mono">
-                              ₹{b.balanceRemaining / 100} Due
-                            </span>
+                            <div className="space-y-0.5">
+                              {b.paymentStatus === 'PARTIALLY_PAID' && (
+                                <span className="inline-block px-1.5 py-0.5 rounded text-[9px] font-bold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 mr-1">
+                                  PARTIAL (Paid ₹{(b.amountPaid || 0) / 100})
+                                </span>
+                              )}
+                              <span className="text-amber-400 text-[11px] font-mono block">
+                                ₹{b.balanceRemaining / 100} Due
+                              </span>
+                            </div>
                           ) : (
                             <span className="text-emerald-400 text-[11px]">✓ Settled</span>
                           )}
@@ -2004,6 +2011,11 @@ export const ReceptionistDashboard = ({ onClose, initialTab = 'live', onTabChang
                         </td>
                         <td className="p-3.5 font-mono text-emerald-400 font-semibold">
                           ₹{(b.amountPaid || 0) / 100}
+                          {b.paymentStatus === 'PARTIALLY_PAID' && (
+                            <span className="block text-[9px] font-sans font-bold text-indigo-300">
+                              {b.isAdvancePaid ? '50% Advance Paid' : 'Partial Paid'}
+                            </span>
+                          )}
                         </td>
                         <td className="p-3.5 font-mono font-bold text-rose-400">
                           ₹{(b.balanceRemaining || 0) / 100}

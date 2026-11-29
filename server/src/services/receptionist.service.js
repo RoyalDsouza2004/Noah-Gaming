@@ -527,6 +527,7 @@ export async function createWalkInBooking({
     numberOfPlayers,
     notes: notes ? `Walk-in: ${notes}` : 'Walk-in booking created at reception counter',
     applyMembershipBenefit: Boolean(useMembershipFreeHours),
+    isWalkIn: true,
   });
 
   // 2. Mark as Walk-In
@@ -1662,6 +1663,19 @@ export async function collectReceptionistOfflinePayment({
   const internalPaymentId = `PAY-${now.toISOString().slice(0, 10).replace(/-/g, '')}-${Math.floor(10000 + Math.random() * 90000)}`;
   const receiptNumber = `REC-COUNTER-${now.toISOString().slice(0, 10).replace(/-/g, '')}-${Math.floor(10000 + Math.random() * 90000)}`;
 
+  const normalizedMethod =
+    paymentMethod === 'CARD'
+      ? 'CARD'
+      : paymentMethod === 'COUNTER_UPI' || paymentMethod === 'UPI'
+      ? 'COUNTER_UPI'
+      : 'CASH';
+  const resolvedGateway =
+    normalizedMethod === 'CARD'
+      ? 'OFFLINE_CARD'
+      : normalizedMethod === 'COUNTER_UPI'
+      ? 'OFFLINE_COUNTER_UPI'
+      : 'OFFLINE_CASH';
+
   const paymentRecord = await Payment.create({
     paymentId: internalPaymentId,
     receiptNumber,
@@ -1670,18 +1684,18 @@ export async function collectReceptionistOfflinePayment({
     collectedBy: staffUser._id,
     amount: actualPay,
     currency: 'INR',
-    paymentMethod: paymentMethod === 'COUNTER_UPI' ? 'COUNTER_UPI' : 'CASH',
-    paymentGateway: paymentMethod === 'COUNTER_UPI' ? 'OFFLINE_COUNTER_UPI' : 'OFFLINE_CASH',
+    paymentMethod: normalizedMethod,
+    paymentGateway: resolvedGateway,
     paymentStatus: 'PAID',
     paymentPurpose: 'BOOKING_BALANCE',
-    transactionReference: transactionReference || 'Front Desk Cash/UPI',
+    transactionReference: transactionReference || 'Front Desk Cash/UPI/Card',
     paidAt: now,
     notes: notes || `Offline payment collected at reception counter by ${staffUser.name || 'Staff'}`,
     auditTrail: [
       {
         status: 'PAID',
         changedBy: staffUser._id,
-        reason: `Collected ₹${actualPay / 100} via ${paymentMethod}`,
+        reason: `Collected ₹${actualPay / 100} via ${normalizedMethod}`,
         timestamp: now,
       },
     ],
@@ -1691,6 +1705,13 @@ export async function collectReceptionistOfflinePayment({
   booking.amountPaid = (booking.amountPaid || 0) + actualPay;
   booking.balanceRemaining = Math.max(0, booking.totalAmount - booking.amountPaid);
   booking.paymentStatus = booking.balanceRemaining === 0 ? 'PAID' : 'PARTIALLY_PAID';
+  if (booking.advanceRequired && booking.amountPaid >= (booking.advanceAmount || 0)) {
+    booking.isAdvancePaid = true;
+  }
+  if (booking.bookingStatus === 'PENDING') {
+    booking.bookingStatus = 'CONFIRMED';
+    booking.paymentExpiresAt = null;
+  }
 
   await booking.save();
 

@@ -104,6 +104,18 @@ export const CollectPaymentModal = ({ booking, onClose, onSuccess, onViewReceipt
         )}
 
         <form onSubmit={handleCollect} className="mt-5 space-y-4">
+          {/* Partial Payment / Advance Paid Banner */}
+          {(booking.paymentStatus === 'PARTIALLY_PAID' || (booking.amountPaid || 0) > 0) && (
+            <div className="p-2.5 rounded-xl bg-indigo-500/10 border border-indigo-500/30 text-indigo-300 text-xs flex items-center justify-between">
+              <span className="font-semibold">
+                {booking.isAdvancePaid ? '✓ 50% Advance Paid Online' : 'Partial Payment Received'}
+              </span>
+              <span className="font-mono font-bold text-emerald-300">
+                Paid: ₹{(booking.amountPaid || 0) / 100}
+              </span>
+            </div>
+          )}
+
           {/* Due Info */}
           <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-between text-xs">
             <div>
@@ -144,7 +156,7 @@ export const CollectPaymentModal = ({ booking, onClose, onSuccess, onViewReceipt
             <label className="block text-xs font-semibold text-slate-300 mb-1.5">
               Payment Method
             </label>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-3 gap-2">
               <button
                 type="button"
                 onClick={() => setPaymentMethod('CASH')}
@@ -154,7 +166,7 @@ export const CollectPaymentModal = ({ booking, onClose, onSuccess, onViewReceipt
                     : 'bg-slate-900 text-slate-400 border-slate-800 hover:border-slate-700'
                 }`}
               >
-                <Banknote className="w-3.5 h-3.5" /> Cash (Counter)
+                <Banknote className="w-3.5 h-3.5" /> Cash
               </button>
               <button
                 type="button"
@@ -165,7 +177,18 @@ export const CollectPaymentModal = ({ booking, onClose, onSuccess, onViewReceipt
                     : 'bg-slate-900 text-slate-400 border-slate-800 hover:border-slate-700'
                 }`}
               >
-                <CreditCard className="w-3.5 h-3.5" /> UPI QR / POS
+                <CreditCard className="w-3.5 h-3.5" /> Counter UPI
+              </button>
+              <button
+                type="button"
+                onClick={() => setPaymentMethod('CARD')}
+                className={`py-2 px-3 rounded-xl text-xs font-semibold border transition-all flex items-center justify-center gap-1.5 ${
+                  paymentMethod === 'CARD'
+                    ? 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40 shadow-sm'
+                    : 'bg-slate-900 text-slate-400 border-slate-800 hover:border-slate-700'
+                }`}
+              >
+                <CreditCard className="w-3.5 h-3.5" /> Card / POS
               </button>
             </div>
           </div>

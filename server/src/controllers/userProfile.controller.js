@@ -448,8 +448,11 @@ export const getCustomerDashboard = async (req, res) => {
           .populate('game', 'name thumbnail')
           .sort({ createdAt: -1 })
           .limit(5),
-        Payment.find({ customer: userId, paymentStatus: 'PAID' })
-          .sort({ paidAt: -1 })
+        Payment.find({
+          customer: userId,
+          paymentStatus: { $in: ['PAID', 'PARTIALLY_PAID', 'PARTIALLY_REFUNDED'] },
+        })
+          .sort({ paidAt: -1, createdAt: -1 })
           .limit(5),
         MembershipUsage.find({
           customer: userId,
@@ -472,13 +475,47 @@ export const getCustomerDashboard = async (req, res) => {
       dailyRemainingMinutes = Math.max(0, dailyAllowanceMinutes - dailyUsedMinutes);
     }
 
-    // Calculate total spent
-    const totalSpentPaise = (
-      await Payment.aggregate([
-        { $match: { customer: userId, paymentStatus: 'PAID' } },
-        { $group: { _id: null, total: { $sum: '$amount' } } },
-      ])
-    )[0]?.total || 0;
+    // Calculate lifetime total spent (online + offline/counter, net of refunds)
+    const spendAgg = await Payment.aggregate([
+      {
+        $match: {
+          customer: userId,
+          paymentStatus: { $in: ['PAID', 'PARTIALLY_PAID', 'PARTIALLY_REFUNDED'] },
+        },
+      },
+      {
+        $group: {
+          _id: null,
+          netPaise: {
+            $sum: {
+              $max: [0, { $subtract: ['$amount', { $ifNull: ['$refundedAmount', 0] }] }],
+            },
+          },
+          onlinePaise: {
+            $sum: {
+              $cond: [
+                { $eq: ['$paymentGateway', 'RAZORPAY'] },
+                { $max: [0, { $subtract: ['$amount', { $ifNull: ['$refundedAmount', 0] }] }] },
+                0,
+              ],
+            },
+          },
+          offlinePaise: {
+            $sum: {
+              $cond: [
+                { $ne: ['$paymentGateway', 'RAZORPAY'] },
+                { $max: [0, { $subtract: ['$amount', { $ifNull: ['$refundedAmount', 0] }] }] },
+                0,
+              ],
+            },
+          },
+        },
+      },
+    ]);
+
+    const totalSpentPaise = spendAgg[0]?.netPaise || 0;
+    const onlineSpentPaise = spendAgg[0]?.onlinePaise || 0;
+    const offlineSpentPaise = spendAgg[0]?.offlinePaise || 0;
 
     // Outstanding unpaid bookings
     const outstandingBookings = await Booking.find({
@@ -516,7 +553,12 @@ export const getCustomerDashboard = async (req, res) => {
         metrics: {
           totalGamingSessions: totalSessions,
           upcomingBookingsCount: upcomingBookings.length,
-          totalSpentRupees: totalSpentPaise / 100,
+          totalSpentPaise,
+          totalSpentRupees: Number((totalSpentPaise / 100).toFixed(2)),
+          onlineSpentPaise,
+          onlineSpentRupees: Number((onlineSpentPaise / 100).toFixed(2)),
+          offlineSpentPaise,
+          offlineSpentRupees: Number((offlineSpentPaise / 100).toFixed(2)),
           outstandingBalanceRupees:
             outstandingBookings.reduce((sum, b) => sum + (b.balanceRemaining || 0), 0) / 100,
         },

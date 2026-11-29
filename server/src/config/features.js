@@ -22,7 +22,7 @@ export const PAYMENT_MESSAGES = {
 /**
  * Fetch feature flags from MongoDB Setting collection and update memory cache
  */
-export async function getSystemFeatures() {
+export async function getSystemFeatures({ strict = false } = {}) {
   try {
     const setting = await Setting.findOne({ key: 'system_feature_flags' });
     if (setting && setting.value) {
@@ -34,7 +34,12 @@ export async function getSystemFeatures() {
       }
     }
   } catch (err) {
-    console.warn('[Feature Flags] Failed to load from database, using cached memory defaults:', err.message);
+    console.warn('[Feature Flags] Failed to load from database:', err.message);
+    if (strict) {
+      const flagErr = new Error('Unable to verify online payment configuration. Please try again shortly.');
+      flagErr.status = 503;
+      throw flagErr;
+    }
   }
 
   return {

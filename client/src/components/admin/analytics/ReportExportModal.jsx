@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { reportsApi } from '../../../api/reports.js';
 import { showToast } from '../../../utils/toast.js';
 import {
@@ -27,13 +27,27 @@ const REPORT_CATALOG = [
   { id: 'maintenance', name: '9. Hardware Maintenance & Downtime Report', desc: 'Incident logs, downtime hours, and maintenance history' },
 ];
 
-export const ReportExportModal = ({ isOpen, onClose }) => {
+export const ReportExportModal = ({
+  isOpen,
+  onClose,
+  initialRange = '30d',
+  initialStart = '',
+  initialEnd = '',
+}) => {
   const [selectedReport, setSelectedReport] = useState('master');
   const [selectedFormat, setSelectedFormat] = useState('xlsx'); // xlsx, csv, pdf
-  const [dateRange, setDateRange] = useState('30d');
-  const [customStart, setCustomStart] = useState('');
-  const [customEnd, setCustomEnd] = useState('');
+  const [dateRange, setDateRange] = useState(initialRange || '30d');
+  const [customStart, setCustomStart] = useState(initialStart || '');
+  const [customEnd, setCustomEnd] = useState(initialEnd || '');
   const [exporting, setExporting] = useState(false);
+
+  useEffect(() => {
+    if (isOpen) {
+      if (initialRange) setDateRange(initialRange);
+      if (initialStart) setCustomStart(initialStart);
+      if (initialEnd) setCustomEnd(initialEnd);
+    }
+  }, [isOpen, initialRange, initialStart, initialEnd]);
 
   if (!isOpen) return null;
 
@@ -160,10 +174,12 @@ export const ReportExportModal = ({ isOpen, onClose }) => {
             <div className="flex flex-wrap gap-2 mb-3">
               {[
                 { id: 'today', label: 'Today' },
+                { id: 'yesterday', label: 'Yesterday' },
                 { id: '7d', label: 'Last 7 Days' },
                 { id: '30d', label: 'Last 30 Days' },
-                { id: '6m', label: 'Last 6 Months' },
-                { id: '1y', label: 'Last 1 Year' },
+                { id: 'this_month', label: 'This Month' },
+                { id: 'last_month', label: 'Last Month' },
+                { id: 'this_year', label: 'This Year' },
                 { id: 'all', label: 'All Time' },
                 { id: 'custom', label: 'Custom Range' },
               ].map((r) => (

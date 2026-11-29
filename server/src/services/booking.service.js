@@ -30,6 +30,7 @@ import {
   getOperatingHours,
 } from '../utils/timeSlots.js';
 import * as scheduleService from './schedule.service.js';
+import { getSystemFeatures } from '../config/features.js';
 
 /**
  * Determines if a game is configured for multiplayer gameplay.
@@ -156,10 +157,20 @@ export async function checkSlotAvailability(deviceId, startAt, endAt, gameId = n
 
   // 3. Overlapping Bookings check
   // Any active/blocking booking where startAt < slotEnd && endAt > slotStart
-  // Cancelled, rejected, expired, and completed sessions do not block availability
+  // Cancelled, rejected, expired pending holds, and completed sessions do not block availability
+  const nowCheck = new Date();
   const overlappingBookings = await Booking.find({
     device: device._id,
-    bookingStatus: { $in: ['CONFIRMED', 'PENDING'] },
+    $or: [
+      { bookingStatus: 'CONFIRMED' },
+      {
+        bookingStatus: 'PENDING',
+        $or: [
+          { paymentExpiresAt: null },
+          { paymentExpiresAt: { $gt: nowCheck } },
+        ],
+      },
+    ],
     sessionStatus: { $ne: 'COMPLETED' },
     startAt: { $lt: endAt },
     endAt: { $gt: startAt },
@@ -433,6 +444,8 @@ export async function createBookingAtomic({
   notes = '',
   idempotencyKey = null,
   applyMembershipBenefit = true,
+  initiateOnlinePayment = false,
+  isWalkIn = false,
 }) {
   // 0. Idempotency Check: if identical idempotencyKey was already submitted by this customer, return that booking
   if (idempotencyKey && customerId) {
@@ -780,6 +793,26 @@ export async function createBookingAtomic({
       ? 'EXCLUSIVE'
       : 'NON_EXCLUSIVE';
 
+    // Mandatory 50% Online Advance Enforcement for Exclusive PS5 bookings when Online Payments are enabled
+    if (gameClassification === 'EXCLUSIVE' && totalAmountPaise > 0) {
+      advanceRequired = true;
+      advanceAmountPaise = Math.round(totalAmountPaise / 2);
+      if (!isWalkIn) {
+        const features = await getSystemFeatures({ strict: true });
+        if (features.enableOnlinePayments && !initiateOnlinePayment) {
+          const err = new Error(
+            'Exclusive PS5 games require a mandatory 50% online advance payment. Pay at Venue is not permitted while online payments are enabled.'
+          );
+          err.status = 403;
+          err.code = 'MANDATORY_ONLINE_ADVANCE_REQUIRED';
+          throw err;
+        }
+      }
+    }
+
+    const initialBookingStatus =
+      !isWalkIn && initiateOnlinePayment && totalAmountPaise > 0 ? 'PENDING' : 'CONFIRMED';
+
     const gameTitle = device.deviceType === 'POOL'
       ? '8-Ball Pool Table'
       : game
@@ -788,7 +821,7 @@ export async function createBookingAtomic({
       ? 'Exclusive Game (Select at Venue)'
       : 'Non-Exclusive Game (Select at Venue)';
 
-    // 9. Save confirmed booking to MongoDB
+    // 9. Save booking to MongoDB (PENDING if awaiting online Razorpay verification, else CONFIRMED)
     const booking = new Booking({
       bookingId,
       customer: customerId,
@@ -806,7 +839,7 @@ export async function createBookingAtomic({
       duration: durationHours,
       numberOfPlayers: players,
       totalAmount: totalAmountPaise,
-      amountPaid: totalAmountPaise === 0 ? 0 : 0,
+      amountPaid: 0,
       balanceRemaining: totalAmountPaise,
       advanceRequired,
       advanceAmount: advanceAmountPaise,
@@ -829,7 +862,7 @@ export async function createBookingAtomic({
         minimumAdvancePaise: pricingCalculation.minimumAdvancePaise,
       },
       playerSlots,
-      bookingStatus: 'CONFIRMED',
+      bookingStatus: initialBookingStatus,
       paymentStatus: initialPaymentStatus,
       notes: notes ? notes.trim() : '',
     });
@@ -877,8 +910,8 @@ export async function createBookingAtomic({
       }
     }
 
-    // Send Booking Confirmation Notification and Email
-    if (customerId) {
+    // Send Booking Confirmation Notification and Email (only if already CONFIRMED; PENDING online bookings notify after Razorpay verification)
+    if (customerId && booking.bookingStatus === 'CONFIRMED') {
       try {
         const equipName = getCanonicalEquipmentName(device);
         const start12 = format12HourTimeStr(startTime);

@@ -58,7 +58,7 @@ export const getPublicConfig = async (req, res) => {
  */
 export const createOrder = async (req, res) => {
   try {
-    const features = await getSystemFeatures();
+    const features = await getSystemFeatures({ strict: true });
     if (!features.enableOnlinePayments) {
       return res.status(403).json({
         success: false,

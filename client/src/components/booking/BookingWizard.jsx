@@ -337,10 +337,39 @@ export const BookingWizard = ({ initialDevice, initialGame, onBookingComplete, o
     }, 180);
   };
 
+  // Derived pricing & mandatory 50% advance calculation for Exclusive PS5 bookings
+  const isExclusiveBooking =
+    selectedDevice?.deviceType === 'PS5' && pricingCategory === 'EXCLUSIVE';
+  const fallbackUnitRate =
+    selectedDevice?.deviceType === 'POOL'
+      ? poolRate
+      : pricingCategory === 'EXCLUSIVE'
+      ? ps5ExclusiveRate
+      : ps5NonExclusiveRate;
+  const computedTotalPaise = pricingQuote
+    ? pricingQuote.totalAmountPaise
+    : Math.round(numberOfPlayers * fallbackUnitRate * duration * 100);
+  const computedTotalRupees = Math.round(computedTotalPaise / 100);
+  const requiresMandatoryAdvance = Boolean(
+    enableOnlinePayments && isExclusiveBooking && computedTotalPaise > 0
+  );
+  const computedAdvancePaise =
+    pricingQuote?.minimumAdvancePaise > 0
+      ? pricingQuote.minimumAdvancePaise
+      : Math.round(computedTotalPaise / 2);
+  const computedAdvanceRupees = Math.round(computedAdvancePaise / 100);
+  const computedRemainingPaise = Math.max(0, computedTotalPaise - computedAdvancePaise);
+  const computedRemainingRupees = Math.round(computedRemainingPaise / 100);
+
   // Final Confirmation Submit -> Counter Payment (Pay at Venue)
   const handleConfirmReservation = async () => {
     if (!isAuthenticated) {
       openLoginModal();
+      return;
+    }
+
+    if (requiresMandatoryAdvance) {
+      setError('Exclusive PS5 bookings require a mandatory 50% online advance payment.');
       return;
     }
 
@@ -364,6 +393,7 @@ export const BookingWizard = ({ initialDevice, initialGame, onBookingComplete, o
         startTime: selectedSlot.startTime,
         duration,
         numberOfPlayers,
+        initiateOnlinePayment: false,
       };
 
       const res = await bookingApi.createBooking(payload);
@@ -405,6 +435,7 @@ export const BookingWizard = ({ initialDevice, initialGame, onBookingComplete, o
 
     setError('');
     setSubmitting(true);
+    let createdPendingBooking = null;
     try {
       let targetBooking = confirmedBooking;
       if (!targetBooking) {
@@ -420,20 +451,20 @@ export const BookingWizard = ({ initialDevice, initialGame, onBookingComplete, o
           startTime: selectedSlot.startTime,
           duration,
           numberOfPlayers,
+          initiateOnlinePayment: true,
         };
         const res = await bookingApi.createBooking(payload);
         if (!res.success || !res.data?.booking) {
           throw new Error(res.message || 'Failed to create reservation.');
         }
         targetBooking = res.data.booking;
+        createdPendingBooking = targetBooking;
         setConfirmedBooking(targetBooking);
-        fetchAvailability();
-        window.dispatchEvent(new Event('booking_updated'));
       }
 
       const orderRes = await paymentApi.createOrder({
         bookingId: targetBooking._id,
-        paymentPurpose: 'BOOKING_FULL',
+        paymentPurpose: requiresMandatoryAdvance ? 'GTA6_ADVANCE' : 'BOOKING_FULL',
       });
       if (!orderRes.success || !orderRes.data) {
         throw new Error(orderRes.message || 'Unable to initiate online payment order.');
@@ -442,6 +473,13 @@ export const BookingWizard = ({ initialDevice, initialGame, onBookingComplete, o
       setRazorpayOrder(orderRes.data);
       setRazorpayModalOpen(true);
     } catch (err) {
+      // Release pending hold if order creation failed
+      if (createdPendingBooking && createdPendingBooking.bookingStatus === 'PENDING') {
+        await bookingApi
+          .cancelBooking(createdPendingBooking._id, 'Payment order initialization failed')
+          .catch(() => {});
+        setConfirmedBooking(null);
+      }
       setError(err.message || 'Could not initiate online payment.');
       fetchAvailability();
     } finally {
@@ -449,25 +487,50 @@ export const BookingWizard = ({ initialDevice, initialGame, onBookingComplete, o
     }
   };
 
-  const handlePaymentSuccess = (paymentData) => {
+  const handleRazorpayClose = async () => {
+    setRazorpayModalOpen(false);
+    setRazorpayOrder(null);
+    if (confirmedBooking && confirmedBooking.bookingStatus === 'PENDING') {
+      await bookingApi
+        .cancelBooking(confirmedBooking._id, 'Online payment cancelled before completion')
+        .catch(() => {});
+      setConfirmedBooking(null);
+      fetchAvailability();
+      showToast.error('Payment cancelled. Booking was not confirmed.');
+    }
+  };
+
+  const handlePaymentSuccess = (paymentData, updatedBooking) => {
     setRazorpayModalOpen(false);
     setConfirmedPayment(paymentData);
-    setConfirmedBooking((prev) =>
-      prev
-        ? {
-            ...prev,
-            paymentStatus: 'PAID',
-            amountPaid: prev.totalAmount,
-            balanceRemaining: 0,
-          }
-        : prev
-    );
+    const finalBooking = updatedBooking || confirmedBooking;
+    if (updatedBooking) {
+      setConfirmedBooking(updatedBooking);
+    } else {
+      setConfirmedBooking((prev) =>
+        prev
+          ? {
+              ...prev,
+              bookingStatus: 'CONFIRMED',
+              paymentStatus: requiresMandatoryAdvance ? 'PARTIALLY_PAID' : 'PAID',
+              amountPaid: requiresMandatoryAdvance ? computedAdvancePaise : prev.totalAmount,
+              balanceRemaining: requiresMandatoryAdvance
+                ? Math.max(0, prev.totalAmount - computedAdvancePaise)
+                : 0,
+            }
+          : prev
+      );
+    }
     setStep(4);
     fetchAvailability();
     window.dispatchEvent(new Event('booking_updated'));
-    showToast.success('Online payment successful! Reservation confirmed.');
-    if (onBookingComplete && confirmedBooking) {
-      onBookingComplete(confirmedBooking);
+    showToast.success(
+      finalBooking?.paymentStatus === 'PARTIALLY_PAID'
+        ? '50% Advance paid online! Remaining 50% due at venue.'
+        : 'Online payment successful! Reservation confirmed.'
+    );
+    if (onBookingComplete && finalBooking) {
+      onBookingComplete(finalBooking);
     }
   };
 
@@ -1006,35 +1069,77 @@ export const BookingWizard = ({ initialDevice, initialGame, onBookingComplete, o
                 </div>
 
                 <div className="text-right">
-                  <span className="text-xs text-slate-500 dark:text-slate-400 block">Total Payable at Counter</span>
+                  <span className="text-xs text-slate-500 dark:text-slate-400 block">
+                    {requiresMandatoryAdvance ? 'Total Booking Amount' : 'Total Payable at Counter'}
+                  </span>
                   <span className="text-2xl font-black font-heading text-slate-900 dark:text-white">
-                    ₹{pricingQuote ? Math.round(pricingQuote.totalAmountPaise / 100) : (numberOfPlayers * (selectedDevice?.deviceType === 'POOL' ? poolRate : pricingCategory === 'EXCLUSIVE' ? ps5ExclusiveRate : ps5NonExclusiveRate) * duration)}
+                    ₹{computedTotalRupees}
                   </span>
                 </div>
               </div>
+
+              {requiresMandatoryAdvance && (
+                <div className="pt-3 border-t border-slate-200 dark:border-slate-800/80 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                  <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                    <span className="text-slate-500 dark:text-slate-400 block">Total Amount</span>
+                    <span className="text-base font-black font-mono text-slate-900 dark:text-white">
+                      ₹{computedTotalRupees}
+                    </span>
+                  </div>
+                  <div className="p-3 rounded-xl bg-indigo-500/10 border border-indigo-500/30">
+                    <span className="text-indigo-600 dark:text-indigo-300 font-semibold block">
+                      Mandatory 50% Online Advance
+                    </span>
+                    <span className="text-base font-black font-mono text-indigo-700 dark:text-indigo-200">
+                      ₹{computedAdvanceRupees}
+                    </span>
+                  </div>
+                  <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30">
+                    <span className="text-amber-600 dark:text-amber-300 font-semibold block">
+                      Remaining 50% Due at Venue
+                    </span>
+                    <span className="text-base font-black font-mono text-amber-700 dark:text-amber-200">
+                      ₹{computedRemainingRupees}
+                    </span>
+                  </div>
+                </div>
+              )}
             </div>
 
-            {/* PAYMENT AT VENUE MANDATORY BANNER */}
-            <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-start gap-3.5">
-              <div className="p-2.5 rounded-xl bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 shrink-0">
-                <Banknote className="w-5 h-5" />
+            {/* PAYMENT POLICY BANNER */}
+            {requiresMandatoryAdvance ? (
+              <div className="p-4 rounded-2xl bg-indigo-500/10 border border-indigo-500/30 flex items-start gap-3.5">
+                <div className="p-2.5 rounded-xl bg-indigo-500/20 text-indigo-600 dark:text-indigo-300 shrink-0">
+                  <CreditCard className="w-5 h-5" />
+                </div>
+                <div className="space-y-1 text-xs">
+                  <h4 className="font-bold font-heading text-sm text-indigo-700 dark:text-indigo-300 uppercase tracking-wider">
+                    MANDATORY 50% ONLINE ADVANCE REQUIRED
+                  </h4>
+                  <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                    Exclusive PS5 game reservations require a 50% online advance (₹{computedAdvanceRupees}) via Razorpay to confirm your slot. Your booking will only be confirmed after payment verification. The remaining ₹{computedRemainingRupees} is payable at the venue counter.
+                  </p>
+                </div>
               </div>
-              <div className="space-y-1 text-xs">
-                <h4 className="font-bold font-heading text-sm text-emerald-700 dark:text-emerald-300 uppercase tracking-wider">
-                  PAYMENT AT VENUE
-                </h4>
-                <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                  No online payment or credit card advance required. Your slot is held immediately upon confirmation. Please present your booking reference at the NOAH GAMING front desk counter to pay via Cash or Counter UPI and choose your title.
-                </p>
+            ) : (
+              <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-start gap-3.5">
+                <div className="p-2.5 rounded-xl bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 shrink-0">
+                  <Banknote className="w-5 h-5" />
+                </div>
+                <div className="space-y-1 text-xs">
+                  <h4 className="font-bold font-heading text-sm text-emerald-700 dark:text-emerald-300 uppercase tracking-wider">
+                    PAYMENT AT VENUE
+                  </h4>
+                  <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                    No online payment or credit card advance required. Your slot is held immediately upon confirmation. Please present your booking reference at the NOAH GAMING front desk counter to pay via Cash or Counter UPI and choose your title.
+                  </p>
+                </div>
               </div>
-            </div>
+            )}
 
             {/* Actions: Back + Smart Payment Buttons */}
             {(() => {
-              const totalRupees = pricingQuote
-                ? Math.round(pricingQuote.totalAmountPaise / 100)
-                : (numberOfPlayers * (selectedDevice?.deviceType === 'POOL' ? poolRate : pricingCategory === 'EXCLUSIVE' ? ps5ExclusiveRate : ps5NonExclusiveRate) * duration);
-              const isZeroPayment = totalRupees === 0;
+              const isZeroPayment = computedTotalPaise === 0;
               return (
                 <div className="space-y-3 pt-2">
                   <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
@@ -1063,6 +1168,26 @@ export const BookingWizard = ({ initialDevice, initialGame, onBookingComplete, o
                           <>
                             <CheckCircle2 className="w-4 h-4" />
                             <span>CONFIRM BOOKING</span>
+                          </>
+                        )}
+                      </button>
+                    ) : requiresMandatoryAdvance ? (
+                      /* Exclusive PS5 with Online Payments Enabled -> Mandatory 50% Online Advance ONLY */
+                      <button
+                        type="button"
+                        disabled={submitting}
+                        onClick={handlePayOnline}
+                        className="px-6 py-3 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white font-black font-heading text-xs uppercase tracking-wider transition-all shadow-xl shadow-indigo-500/30 disabled:opacity-50 flex items-center justify-center gap-2 hover:scale-[1.01]"
+                      >
+                        {submitting ? (
+                          <>
+                            <RefreshCw className="w-4 h-4 animate-spin" />
+                            <span>Initiating Razorpay...</span>
+                          </>
+                        ) : (
+                          <>
+                            <CreditCard className="w-4 h-4" />
+                            <span>PAY 50% ADVANCE ONLINE (₹{computedAdvanceRupees})</span>
                           </>
                         )}
                       </button>
@@ -1099,7 +1224,7 @@ export const BookingWizard = ({ initialDevice, initialGame, onBookingComplete, o
                           )}
                         </button>
 
-                        {/* Pay at Venue Button - Always Available */}
+                        {/* Pay at Venue Button */}
                         <button
                           type="button"
                           disabled={submitting}
@@ -1185,14 +1310,37 @@ export const BookingWizard = ({ initialDevice, initialGame, onBookingComplete, o
                 </span>
               </div>
 
-              <div className="flex items-center justify-between pt-1">
-                <span className="font-semibold text-slate-700 dark:text-slate-300">
-                  {confirmedBooking.paymentStatus === 'PAID' ? 'Paid Online:' : 'Payable at Counter:'}
-                </span>
-                <span className="text-lg font-black font-heading text-[#851B2B] dark:text-[#D7FF00]">
-                  ₹{Math.round(confirmedBooking.totalAmount / 100)}
-                </span>
-              </div>
+              {confirmedBooking.paymentStatus === 'PARTIALLY_PAID' ? (
+                <div className="space-y-1.5 pt-1">
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-500 dark:text-slate-400">Total Booking Amount:</span>
+                    <span className="font-bold font-mono text-slate-900 dark:text-white">
+                      ₹{Math.round(confirmedBooking.totalAmount / 100)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-emerald-600 dark:text-emerald-400">50% Advance Paid Online:</span>
+                    <span className="font-bold font-mono text-emerald-600 dark:text-emerald-400">
+                      ₹{Math.round((confirmedBooking.amountPaid || 0) / 100)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-amber-600 dark:text-amber-400">Remaining Due at Counter:</span>
+                    <span className="text-lg font-black font-heading text-amber-600 dark:text-amber-400">
+                      ₹{Math.round((confirmedBooking.balanceRemaining || 0) / 100)}
+                    </span>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex items-center justify-between pt-1">
+                  <span className="font-semibold text-slate-700 dark:text-slate-300">
+                    {confirmedBooking.paymentStatus === 'PAID' ? 'Paid Online:' : 'Payable at Counter:'}
+                  </span>
+                  <span className="text-lg font-black font-heading text-[#851B2B] dark:text-[#D7FF00]">
+                    ₹{Math.round(confirmedBooking.totalAmount / 100)}
+                  </span>
+                </div>
+              )}
             </div>
 
             {/* Actions */}
@@ -1224,7 +1372,7 @@ export const BookingWizard = ({ initialDevice, initialGame, onBookingComplete, o
           order={razorpayOrder}
           bookingDetails={confirmedBooking}
           onSuccess={handlePaymentSuccess}
-          onClose={() => setRazorpayModalOpen(false)}
+          onClose={handleRazorpayClose}
         />
       )}
 

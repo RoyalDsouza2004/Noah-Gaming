@@ -172,6 +172,7 @@ export async function generateReportData(reportType, query = {}) {
       const { startISTStr, endISTStr } = getISTDateRange(range, startDate, endDate);
       const filter = {
         bookingDate: { $gte: startISTStr, $lte: endISTStr },
+        bookingStatus: { $in: ['CONFIRMED', 'COMPLETED', 'CANCELLED'] },
       };
       if (query.status && query.status !== 'all') {
         filter.bookingStatus = query.status.toUpperCase();
@@ -210,7 +211,7 @@ export async function generateReportData(reportType, query = {}) {
         customerPhone: b.customer?.phone || 'N/A',
         customerEmail: b.customer?.email || 'N/A',
         device: b.device ? `${b.device.name} (${b.device.deviceCode})` : 'N/A',
-        game: b.game?.name || 'Pool / Free Play',
+        game: b.game?.name || b.gameTitle || 'Pool / Free Play',
         bookingDate: b.bookingDate,
         timeSlot: `${b.startTime} - ${b.endTime}`,
         duration: b.duration,
@@ -332,23 +333,36 @@ export async function generateReportData(reportType, query = {}) {
 
     case 'customers':
     case 'customer': {
-      const custData = await getCustomerAnalytics({ range, startDate, endDate });
+      const now = new Date();
       const customers = await User.find({ role: 'customer' }).sort({ createdAt: -1 }).lean();
 
-      // Aggregate spend and sessions per customer
-      const [spendAgg, sessionsAgg] = await Promise.all([
+      // Aggregate net spend, sessions, and active memberships per customer
+      const [spendAgg, sessionsAgg, activeSubCustomerIds] = await Promise.all([
         Payment.aggregate([
-          { $match: { paymentStatus: { $in: ['PAID', 'PARTIALLY_REFUNDED'] } } },
-          { $group: { _id: '$customer', totalPaise: { $sum: '$amount' }, txCount: { $sum: 1 } } },
+          { $match: { paymentStatus: { $in: ['PAID', 'PARTIALLY_PAID', 'PARTIALLY_REFUNDED'] } } },
+          {
+            $group: {
+              _id: '$customer',
+              totalPaise: {
+                $sum: { $max: [0, { $subtract: ['$amount', { $ifNull: ['$refundedAmount', 0] }] }] },
+              },
+              txCount: { $sum: 1 },
+            },
+          },
         ]),
         Booking.aggregate([
-          { $match: { bookingStatus: { $ne: 'CANCELLED' } } },
+          { $match: { bookingStatus: { $in: ['CONFIRMED', 'COMPLETED'] } } },
           { $group: { _id: '$customer', sessionCount: { $sum: 1 } } },
         ]),
+        MembershipSubscription.distinct('customer', {
+          status: 'ACTIVE',
+          expirationDate: { $gte: now },
+        }),
       ]);
 
       const spendMap = new Map(spendAgg.map((s) => [s._id.toString(), s]));
       const sessMap = new Map(sessionsAgg.map((s) => [s._id.toString(), s.sessionCount]));
+      const activeMemberSet = new Set(activeSubCustomerIds.map((id) => id.toString()));
 
       const headers = [
         { key: 'name', label: 'Customer Name' },
@@ -373,7 +387,7 @@ export async function generateReportData(reportType, query = {}) {
           totalSpentRupees: sInfo ? sInfo.totalPaise / 100 : 0,
           transactionsCount: sInfo ? sInfo.txCount : 0,
           sessionsCount: sCount,
-          membershipStatus: c.membership?.status === 'ACTIVE' ? 'Active Member' : 'Non-Member',
+          membershipStatus: activeMemberSet.has(cIdStr) ? 'Active Member' : 'Non-Member',
         };
       });
 
@@ -412,17 +426,24 @@ export async function generateReportData(reportType, query = {}) {
         { key: 'status', label: 'Status' },
       ];
 
-      const rows = subscriptions.map((s) => ({
-        subscriptionId: s.subscriptionId,
-        customerName: s.customer?.name || 'N/A',
-        customerPhone: s.customer?.phone || 'N/A',
-        planName: s.membershipPlan?.name || 'Club Pass',
-        priceRupees: (s.membershipPlan?.price || 0) / 100,
-        validity: `${s.membershipPlan?.validityDuration || 30} ${s.membershipPlan?.validityUnit || 'DAYS'}`,
-        startDate: s.startDate ? new Date(s.startDate).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' }) : 'N/A',
-        endDate: s.endDate ? new Date(s.endDate).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' }) : 'N/A',
-        status: s.status,
-      }));
+      const now = new Date();
+      const rows = subscriptions.map((s) => {
+        const effectiveStatus =
+          s.status === 'ACTIVE' && s.expirationDate && new Date(s.expirationDate) < now
+            ? 'EXPIRED'
+            : s.status;
+        return {
+          subscriptionId: s.subscriptionId,
+          customerName: s.customer?.name || 'N/A',
+          customerPhone: s.customer?.phone || 'N/A',
+          planName: s.membershipPlan?.name || 'Club Pass',
+          priceRupees: (s.membershipPlan?.price || 0) / 100,
+          validity: `${s.membershipPlan?.validityDuration || 30} ${s.membershipPlan?.validityUnit || 'DAYS'}`,
+          startDate: s.startDate ? new Date(s.startDate).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' }) : 'N/A',
+          endDate: s.expirationDate ? new Date(s.expirationDate).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' }) : 'N/A',
+          status: effectiveStatus,
+        };
+      });
 
       return {
         title: 'Monthly Pass & Membership Subscriptions Report',
@@ -442,7 +463,10 @@ export async function generateReportData(reportType, query = {}) {
     case 'payment': {
       const { startUTC, endUTC, startISTStr, endISTStr } = getISTDateRange(range, startDate, endDate);
       const filter = {
-        createdAt: { $gte: startUTC, $lte: endUTC },
+        $or: [
+          { paidAt: { $gte: startUTC, $lte: endUTC } },
+          { paidAt: null, createdAt: { $gte: startUTC, $lte: endUTC } },
+        ],
       };
       if (query.status && query.status !== 'all') {
         filter.paymentStatus = query.status.toUpperCase();
@@ -455,7 +479,7 @@ export async function generateReportData(reportType, query = {}) {
         .populate('customer', 'name email phone')
         .populate('booking', 'bookingId')
         .populate('collectedBy', 'name')
-        .sort({ createdAt: -1 })
+        .sort({ paidAt: -1, createdAt: -1 })
         .lean();
 
       const headers = [
@@ -500,8 +524,17 @@ export async function generateReportData(reportType, query = {}) {
         rows,
         summaryCards: [
           { label: 'Total Transactions', value: rows.length },
-          { label: 'Paid Count', value: rows.filter((r) => r.status === 'PAID').length },
-          { label: 'Total Collected', value: `₹${rows.filter((r) => r.status === 'PAID').reduce((sum, r) => sum + r.amountRupees, 0).toFixed(2)}` },
+          {
+            label: 'Paid Count',
+            value: rows.filter((r) => ['PAID', 'PARTIALLY_PAID', 'PARTIALLY_REFUNDED'].includes(r.status)).length,
+          },
+          {
+            label: 'Total Collected',
+            value: `₹${rows
+              .filter((r) => ['PAID', 'PARTIALLY_PAID', 'PARTIALLY_REFUNDED'].includes(r.status))
+              .reduce((sum, r) => sum + Math.max(0, r.amountRupees - r.refundedRupees), 0)
+              .toFixed(2)}`,
+          },
         ],
       };
     }

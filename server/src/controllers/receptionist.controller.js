@@ -1,3 +1,5 @@
+import mongoose from 'mongoose';
+import Payment from '../models/Payment.js';
 import * as receptionistService from '../services/receptionist.service.js';
 
 export const getDashboardStats = async (req, res, next) => {
@@ -33,6 +35,38 @@ export const getCustomerDetails = async (req, res, next) => {
       startDate: req.query.startDate,
       endDate: req.query.endDate,
     });
+
+    const custObjectId = mongoose.Types.ObjectId.isValid(req.params.id)
+      ? new mongoose.Types.ObjectId(req.params.id)
+      : customerDetails?.customer?._id;
+
+    if (custObjectId) {
+      const spendAgg = await Payment.aggregate([
+        {
+          $match: {
+            customer: custObjectId,
+            paymentStatus: { $in: ['PAID', 'PARTIALLY_PAID', 'PARTIALLY_REFUNDED'] },
+          },
+        },
+        {
+          $group: {
+            _id: null,
+            netPaise: {
+              $sum: {
+                $max: [0, { $subtract: ['$amount', { $ifNull: ['$refundedAmount', 0] }] }],
+              },
+            },
+          },
+        },
+      ]);
+      const totalSpentPaise = spendAgg[0]?.netPaise || 0;
+      customerDetails.metrics = {
+        ...customerDetails.metrics,
+        totalSpentPaise,
+        totalSpentRupees: Number((totalSpentPaise / 100).toFixed(2)),
+      };
+    }
+
     res.status(200).json({
       success: true,
       data: customerDetails,

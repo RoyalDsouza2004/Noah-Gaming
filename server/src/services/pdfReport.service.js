@@ -118,72 +118,85 @@ export async function generatePdfReport({
       }
 
       // 4. Tabular Data Section
-      const totalColWidth = contentWidth;
-      const colW = totalColWidth / headers.length;
+      if (headers.length > 0) {
+        const totalColWidth = contentWidth;
+        const colW = totalColWidth / headers.length;
 
-      // Table Header Row
-      doc.roundedRect(leftMargin, y, totalColWidth, 22, 3).fill(primaryColor);
-      doc.fontSize(7.5).font('Helvetica-Bold').fillColor('#FFFFFF');
-      headers.forEach((h, i) => {
-        const hAlign = h.type === 'currency' || h.type === 'number' ? 'right' : 'left';
-        doc.text(h.label, leftMargin + i * colW + 6, y + 6, {
-          width: colW - 12,
-          align: hAlign,
-          ellipsis: true,
-        });
-      });
-      y += 22;
-
-      // Table Data Rows
-      const rowHeight = 18;
-      const maxY = doc.page.height - 45;
-
-      rows.forEach((row, rowIndex) => {
-        // Page break check
-        if (y + rowHeight > maxY) {
-          doc.addPage();
-          doc.rect(0, 0, pageWidth, 6).fill(primaryColor);
-          y = 30;
-
-          // Repeat Header on new page
-          doc.roundedRect(leftMargin, y, totalColWidth, 22, 3).fill(primaryColor);
-          doc.fontSize(7.5).font('Helvetica-Bold').fillColor('#FFFFFF');
-          headers.forEach((h, i) => {
-            const hAlign = h.type === 'currency' || h.type === 'number' ? 'right' : 'left';
-            doc.text(h.label, leftMargin + i * colW + 6, y + 6, {
-              width: colW - 12,
-              align: hAlign,
-              ellipsis: true,
-            });
-          });
-          y += 22;
-        }
-
-        const isEven = rowIndex % 2 === 0;
-        doc.rect(leftMargin, y, totalColWidth, rowHeight).fillAndStroke(isEven ? '#FFFFFF' : lightBg, '#F3F4F6');
-        doc.fontSize(7).font('Helvetica').fillColor(darkColor);
-
+        // Table Header Row
+        doc.roundedRect(leftMargin, y, totalColWidth, 22, 3).fill(primaryColor);
+        doc.fontSize(7.5).font('Helvetica-Bold').fillColor('#FFFFFF');
         headers.forEach((h, i) => {
-          let val = row[h.key];
-          if (val === null || val === undefined) val = '-';
-          else if (h.type === 'currency' && typeof val === 'number') {
-            val = `₹ ${val.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-          } else if (h.type === 'number' && typeof val === 'number') {
-            val = val.toLocaleString('en-IN');
-          } else {
-            val = String(val);
-          }
-
-          const cAlign = h.type === 'currency' || h.type === 'number' ? 'right' : 'left';
-          doc.text(val, leftMargin + i * colW + 6, y + 5, {
+          const hAlign = h.type === 'currency' || h.type === 'number' ? 'right' : 'left';
+          doc.text(h.label, leftMargin + i * colW + 6, y + 6, {
             width: colW - 12,
-            align: cAlign,
+            align: hAlign,
             ellipsis: true,
           });
         });
+        y += 22;
 
-        y += rowHeight;
-      });
+        if (rows.length === 0) {
+          doc.rect(leftMargin, y, totalColWidth, 28).fillAndStroke('#FFFFFF', '#E5E7EB');
+          doc.fontSize(8.5).font('Helvetica').fillColor(grayColor).text(
+            'No records found for the selected period.',
+            leftMargin + 12,
+            y + 9,
+            { width: totalColWidth - 24, align: 'center' }
+          );
+          y += 28;
+        }
+
+        // Table Data Rows
+        const rowHeight = 18;
+        const maxY = doc.page.height - 45;
+
+        rows.forEach((row, rowIndex) => {
+          // Page break check
+          if (y + rowHeight > maxY) {
+            doc.addPage();
+            doc.rect(0, 0, pageWidth, 6).fill(primaryColor);
+            y = 30;
+
+            // Repeat Header on new page
+            doc.roundedRect(leftMargin, y, totalColWidth, 22, 3).fill(primaryColor);
+            doc.fontSize(7.5).font('Helvetica-Bold').fillColor('#FFFFFF');
+            headers.forEach((h, i) => {
+              const hAlign = h.type === 'currency' || h.type === 'number' ? 'right' : 'left';
+              doc.text(h.label, leftMargin + i * colW + 6, y + 6, {
+                width: colW - 12,
+                align: hAlign,
+                ellipsis: true,
+              });
+            });
+            y += 22;
+          }
+
+          const isEven = rowIndex % 2 === 0;
+          doc.rect(leftMargin, y, totalColWidth, rowHeight).fillAndStroke(isEven ? '#FFFFFF' : lightBg, '#F3F4F6');
+          doc.fontSize(7).font('Helvetica').fillColor(darkColor);
+
+          headers.forEach((h, i) => {
+            let val = row[h.key];
+            if (val === null || val === undefined) val = '-';
+            else if (h.type === 'currency' && typeof val === 'number') {
+              val = `₹ ${val.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+            } else if (h.type === 'number' && typeof val === 'number') {
+              val = val.toLocaleString('en-IN');
+            } else {
+              val = String(val);
+            }
+
+            const cAlign = h.type === 'currency' || h.type === 'number' ? 'right' : 'left';
+            doc.text(val, leftMargin + i * colW + 6, y + 5, {
+              width: colW - 12,
+              align: cAlign,
+              ellipsis: true,
+            });
+          });
+
+          y += rowHeight;
+        });
+      }
 
       doc.end();
     } catch (err) {

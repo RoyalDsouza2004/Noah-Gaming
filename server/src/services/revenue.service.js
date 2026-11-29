@@ -65,6 +65,28 @@ export function getISTDateBoundaries(range = 'today', customStart = null, custom
       break;
     }
 
+    case '6m': {
+      const past6m = new Date(now.getTime() - 180 * 24 * 60 * 60 * 1000);
+      startISTStr = formatISTDate(past6m);
+      endISTStr = todayISTStr;
+      break;
+    }
+
+    case 'this_year': {
+      const [year] = todayISTStr.split('-');
+      startISTStr = `${year}-01-01`;
+      endISTStr = todayISTStr;
+      break;
+    }
+
+    case '1y': {
+      const past1y = new Date(now.getTime() - 365 * 24 * 60 * 60 * 1000);
+      startISTStr = formatISTDate(past1y);
+      endISTStr = todayISTStr;
+      break;
+    }
+
+    case 'all':
     case 'all_time':
       startISTStr = '2020-01-01';
       endISTStr = '2099-12-31';
@@ -72,8 +94,8 @@ export function getISTDateBoundaries(range = 'today', customStart = null, custom
 
     case 'custom':
       if (customStart && customEnd) {
-        startISTStr = customStart;
-        endISTStr = customEnd;
+        startISTStr = customStart <= customEnd ? customStart : customEnd;
+        endISTStr = customStart <= customEnd ? customEnd : customStart;
       }
       break;
 
@@ -83,8 +105,14 @@ export function getISTDateBoundaries(range = 'today', customStart = null, custom
       break;
   }
 
-  const startUTC = parseISTDateTime(startISTStr, '00:00');
-  const endUTC = new Date(parseISTDateTime(endISTStr, '00:00').getTime() + 24 * 60 * 60 * 1000 - 1);
+  const startUTC =
+    range === 'all' || range === 'all_time'
+      ? new Date(0)
+      : parseISTDateTime(startISTStr, '00:00');
+  const endUTC =
+    range === 'all' || range === 'all_time'
+      ? new Date(Date.now() + 365 * 24 * 60 * 60 * 1000)
+      : new Date(parseISTDateTime(endISTStr, '00:00').getTime() + 24 * 60 * 60 * 1000 - 1);
 
   return {
     range,
@@ -136,7 +164,7 @@ export async function calculateRevenueMetrics({
   // 1. Fetch matching payments
   const qualifyingPayments = await Payment.find(paymentFilter)
     .populate('customer', 'name email phone role')
-    .populate('booking', 'bookingReference totalAmount balanceRemaining bookingDate startTime')
+    .populate('booking', 'bookingId totalAmount balanceRemaining bookingDate startTime')
     .sort({ paidAt: -1, createdAt: -1 })
     .lean();
 
@@ -144,6 +172,13 @@ export async function calculateRevenueMetrics({
   let refundsDeductedPaise = 0;
   let onlineRevenuePaise = 0;
   let offlineRevenuePaise = 0;
+  let bookingRevenuePaise = 0;
+  let membershipRevenuePaise = 0;
+  const MEMBERSHIP_PURPOSES = new Set([
+    'MEMBERSHIP_NEW',
+    'MEMBERSHIP_RENEWAL',
+    'MEMBERSHIP_UPGRADE',
+  ]);
 
   const methodBreakdown = {
     UPI: { paise: 0, rupees: 0, count: 0 },
@@ -167,15 +202,22 @@ export async function calculateRevenueMetrics({
 
   for (const p of qualifyingPayments) {
     const amount = p.amount || 0;
-    const refAmount = p.refundedAmount || 0;
+    const refAmount = Math.min(amount, p.refundedAmount || 0);
+    const netAmount = Math.max(0, amount - refAmount);
 
     grossCollectedPaise += amount;
     refundsDeductedPaise += refAmount;
 
     if (p.paymentGateway === 'RAZORPAY') {
-      onlineRevenuePaise += (amount - refAmount);
+      onlineRevenuePaise += netAmount;
     } else {
-      offlineRevenuePaise += (amount - refAmount);
+      offlineRevenuePaise += netAmount;
+    }
+
+    if (MEMBERSHIP_PURPOSES.has(p.paymentPurpose)) {
+      membershipRevenuePaise += netAmount;
+    } else {
+      bookingRevenuePaise += netAmount;
     }
 
     // Method breakdown
@@ -203,21 +245,24 @@ export async function calculateRevenueMetrics({
     purposeBreakdown[k].rupees = purposeBreakdown[k].paise / 100;
   }
 
-  // 2. Fetch completed refunds in range
+  // 2. Fetch completed refunds in range (only for qualifying payments to avoid double-deducting REFUNDED payments)
+  const qualifyingPaymentIds = qualifyingPayments.map((p) => p._id);
   const refundFilter = {
     status: 'COMPLETED',
     createdAt: { $gte: startUTC, $lte: endUTC },
   };
-  const [refundCount, refundAgg] = await Promise.all([
+  const [refundCount, qualifyingRefundAgg] = await Promise.all([
     Refund.countDocuments(refundFilter),
-    Refund.aggregate([
-      { $match: refundFilter },
-      { $group: { _id: null, total: { $sum: '$amount' } } },
-    ]),
+    qualifyingPaymentIds.length > 0
+      ? Refund.aggregate([
+          { $match: { ...refundFilter, payment: { $in: qualifyingPaymentIds } } },
+          { $group: { _id: null, total: { $sum: '$amount' } } },
+        ])
+      : Promise.resolve([]),
   ]);
-  const standaloneRefundsPaise = refundAgg[0]?.total || 0;
-  // Use the larger of direct payment refunds or standalone refund audit records
-  const effectiveRefundsPaise = Math.max(refundsDeductedPaise, standaloneRefundsPaise);
+  const qualifyingStandaloneRefundsPaise = qualifyingRefundAgg[0]?.total || 0;
+  // Use the larger of direct payment refunds or standalone refund audit records for qualifying payments
+  const effectiveRefundsPaise = Math.max(refundsDeductedPaise, qualifyingStandaloneRefundsPaise);
   const netCollectedPaise = Math.max(0, grossCollectedPaise - effectiveRefundsPaise);
 
   // 3. Outstanding Balances & Booking Values in Range
@@ -284,6 +329,17 @@ export async function calculateRevenueMetrics({
         rupees: offlineRevenuePaise / 100,
       },
     },
+    // Purpose Split (no double-counting)
+    splits: {
+      booking: {
+        paise: bookingRevenuePaise,
+        rupees: bookingRevenuePaise / 100,
+      },
+      membership: {
+        paise: membershipRevenuePaise,
+        rupees: membershipRevenuePaise / 100,
+      },
+    },
     // Transaction status counts
     counts: {
       successfulPayments: qualifyingPayments.length,
@@ -325,7 +381,7 @@ export function formatReconciliationAuditTrail(payments) {
       receiptNumber: p.receiptNumber || 'N/A',
       customerName: p.customer?.name || 'Guest Gamer',
       customerEmail: p.customer?.email || 'N/A',
-      bookingReference: p.booking?.bookingReference || 'N/A',
+      bookingReference: p.booking?.bookingId || p.booking?.bookingReference || 'N/A',
       purpose: p.paymentPurpose,
       method: p.paymentMethod,
       gateway: p.paymentGateway,

@@ -70,6 +70,7 @@ export const createCustomerBooking = async (req, res) => {
       duration = 1,
       numberOfPlayers = 1,
       notes,
+      initiateOnlinePayment = false,
     } = req.body;
 
     const idempotencyKey = req.headers['idempotency-key'] || req.body.idempotencyKey || null;
@@ -95,6 +96,8 @@ export const createCustomerBooking = async (req, res) => {
       numberOfPlayers: parseInt(numberOfPlayers) || 1,
       notes,
       idempotencyKey,
+      initiateOnlinePayment: Boolean(initiateOnlinePayment),
+      isWalkIn: false,
     });
 
     const populatedBooking = await Booking.findById(booking._id)
@@ -104,7 +107,10 @@ export const createCustomerBooking = async (req, res) => {
 
     res.status(201).json({
       success: true,
-      message: `Booking ${booking.bookingId} confirmed successfully!`,
+      message:
+        booking.bookingStatus === 'PENDING'
+          ? `Slot held for ${booking.bookingId}. Complete online payment to confirm.`
+          : `Booking ${booking.bookingId} confirmed successfully!`,
       data: { booking: populatedBooking },
     });
   } catch (err) {

@@ -133,11 +133,20 @@ export const getUsersList = async (req, res) => {
         },
       ]),
       Payment.aggregate([
-        { $match: { customer: { $in: userIds }, paymentStatus: 'PAID' } },
+        {
+          $match: {
+            customer: { $in: userIds },
+            paymentStatus: { $in: ['PAID', 'PARTIALLY_PAID', 'PARTIALLY_REFUNDED'] },
+          },
+        },
         {
           $group: {
             _id: '$customer',
-            verifiedSpendPaise: { $sum: '$amountPaise' },
+            verifiedSpendPaise: {
+              $sum: {
+                $max: [0, { $subtract: ['$amount', { $ifNull: ['$refundedAmount', 0] }] }],
+              },
+            },
           },
         },
       ]),
@@ -226,7 +235,7 @@ export const getUserDetails = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Customer account not found' });
     }
 
-    const [bookings, sessions, payments, subscriptions, activityLogs] = await Promise.all([
+    const [bookings, sessions, payments, subscriptions, activityLogs, spendAgg] = await Promise.all([
       Booking.find({ customer: user._id })
         .populate('device', 'name deviceCode deviceType status')
         .populate('game', 'name genre isExclusive')
@@ -246,6 +255,7 @@ export const getUserDetails = async (req, res) => {
         .lean(),
       MembershipSubscription.find({ customer: user._id })
         .populate('membershipPlan')
+        .populate('payment', 'paymentId receiptNumber amount paymentMethod paymentStatus paidAt')
         .sort({ createdAt: -1 })
         .lean(),
       ActivityLog.find({
@@ -254,6 +264,24 @@ export const getUserDetails = async (req, res) => {
         .sort({ createdAt: -1 })
         .limit(30)
         .lean(),
+      Payment.aggregate([
+        {
+          $match: {
+            customer: user._id,
+            paymentStatus: { $in: ['PAID', 'PARTIALLY_PAID', 'PARTIALLY_REFUNDED'] },
+          },
+        },
+        {
+          $group: {
+            _id: null,
+            netPaise: {
+              $sum: {
+                $max: [0, { $subtract: ['$amount', { $ifNull: ['$refundedAmount', 0] }] }],
+              },
+            },
+          },
+        },
+      ]),
     ]);
 
     // Financial aggregates
@@ -264,9 +292,7 @@ export const getUserDetails = async (req, res) => {
       .filter((b) => b.bookingStatus !== 'CANCELLED')
       .reduce((sum, b) => sum + (b.balanceRemaining || 0), 0);
 
-    const totalPaidPaise = payments
-      .filter((p) => p.paymentStatus === 'PAID')
-      .reduce((sum, p) => sum + (p.amount || p.amountPaise || 0), 0);
+    const totalPaidPaise = spendAgg[0]?.netPaise || 0;
 
     // Normalize payments and subscriptions for client convenience
     const normalizedPayments = payments.map((p) => ({

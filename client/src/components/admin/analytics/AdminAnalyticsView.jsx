@@ -43,9 +43,10 @@ export const AdminAnalyticsView = () => {
   const [customStart, setCustomStart] = useState('');
   const [customEnd, setCustomEnd] = useState('');
 
-  // Loading states
+  // Loading & error states
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState('');
 
   // Data states
   const [kpiData, setKpiData] = useState(null);
@@ -67,8 +68,12 @@ export const AdminAnalyticsView = () => {
 
   // Fetch all analytics for currently selected date range
   const fetchAnalytics = async (isRefresh = false) => {
+    if (range === 'custom' && (!customStart || !customEnd)) {
+      return;
+    }
     if (isRefresh) setRefreshing(true);
     else setLoading(true);
+    setError('');
 
     const queryParams = { range };
     if (range === 'custom' && customStart && customEnd) {
@@ -121,7 +126,9 @@ export const AdminAnalyticsView = () => {
       if (maintRes.success) setMaintenanceData(maintRes.data);
       if (finRes.success) setFinancialPayments(finRes.data);
     } catch (err) {
-      showToast.error(err.message || 'Failed to load business intelligence analytics.');
+      const msg = err.message || 'Failed to load business intelligence analytics.';
+      setError(msg);
+      showToast.error(msg);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -129,7 +136,9 @@ export const AdminAnalyticsView = () => {
   };
 
   useEffect(() => {
-    fetchAnalytics();
+    if (range !== 'custom') {
+      fetchAnalytics();
+    }
   }, [range]);
 
   const handleApplyCustomDate = () => {
@@ -147,6 +156,22 @@ export const AdminAnalyticsView = () => {
         <span className="text-sm font-semibold tracking-wide">
           Aggregating Business Intelligence from MongoDB...
         </span>
+      </div>
+    );
+  }
+
+  if (error && !kpiData) {
+    return (
+      <div className="py-16 px-6 rounded-2xl bg-[#260D17] border border-rose-500/40 flex flex-col items-center justify-center gap-3 text-center">
+        <AlertTriangle className="w-8 h-8 text-rose-400" />
+        <div className="text-sm font-bold text-white">Failed to load dashboard analytics</div>
+        <div className="text-xs text-slate-400 max-w-md">{error}</div>
+        <button
+          onClick={() => fetchAnalytics(false)}
+          className="mt-2 px-4 py-2 rounded-xl bg-[#D7FF00] text-[#171014] text-xs font-bold hover:brightness-105 transition-all"
+        >
+          Retry
+        </button>
       </div>
     );
   }
@@ -171,13 +196,15 @@ export const AdminAnalyticsView = () => {
         {/* Action Buttons: Refresh, Date Range, Export */}
         <div className="flex flex-wrap items-center gap-2">
           {/* Date Range Selector */}
-          <div className="flex items-center bg-[#131a2c] border border-slate-700/80 rounded-xl p-1">
+          <div className="flex flex-wrap items-center bg-[#131a2c] border border-slate-700/80 rounded-xl p-1 gap-0.5">
             {[
               { id: 'today', label: 'Today' },
+              { id: 'yesterday', label: 'Yesterday' },
               { id: '7d', label: '7D' },
               { id: '30d', label: '30D' },
-              { id: '6m', label: '6M' },
-              { id: '1y', label: '1Y' },
+              { id: 'this_month', label: 'This Month' },
+              { id: 'last_month', label: 'Last Month' },
+              { id: 'this_year', label: 'This Year' },
               { id: 'custom', label: 'Custom' },
             ].map((r) => (
               <button
@@ -239,163 +266,223 @@ export const AdminAnalyticsView = () => {
         </div>
       )}
 
-      {/* ---------------- 12 KPI OVERVIEW CARDS (SECTION 1) ---------------- */}
+      {/* ---------------- OVERVIEW KPI CARDS & STATION STATS (SECTION 1) ---------------- */}
       {kpiData && (
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-3.5">
-          {/* 1. Total Revenue */}
-          <div className="p-4 rounded-xl bg-[#111726] border border-slate-800 hover:border-[#49202C] transition-all">
-            <div className="flex items-center justify-between text-slate-400 mb-1">
-              <span className="text-[11px] font-semibold uppercase">Total Net Revenue</span>
-              <DollarSign className="w-4 h-4 text-emerald-400" />
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5">
+            {/* 1. Total Revenue */}
+            <div className="p-4 rounded-xl bg-[#111726] border border-slate-800 hover:border-[#49202C] transition-all">
+              <div className="flex items-center justify-between text-slate-400 mb-1">
+                <span className="text-[11px] font-semibold uppercase">Total Net Revenue</span>
+                <DollarSign className="w-4 h-4 text-emerald-400" />
+              </div>
+              <div className="text-xl font-black font-mono text-white">
+                ₹{(kpiData.revenue.totalRevenueRupees || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+              </div>
+              <div className="text-[10px] text-slate-500 mt-1">
+                Gross: ₹{(kpiData.revenue.grossCollectionsRupees || 0).toLocaleString('en-IN')}
+              </div>
             </div>
-            <div className="text-xl font-black font-mono text-white">
-              ₹{kpiData.revenue.totalRevenueRupees.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+
+            {/* 2. Today's Revenue */}
+            <div className="p-4 rounded-xl bg-[#111726] border border-slate-800 hover:border-[#49202C] transition-all">
+              <div className="flex items-center justify-between text-slate-400 mb-1">
+                <span className="text-[11px] font-semibold uppercase">Today's Revenue</span>
+                <Calendar className="w-4 h-4 text-[#D7FF00]" />
+              </div>
+              <div className="text-xl font-black font-mono text-[#FFF4E8]">
+                ₹{(kpiData.revenue.todayRevenueRupees || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+              </div>
+              <div className="text-[10px] text-slate-500 mt-1">
+                Refunds: ₹{(kpiData.revenue.totalRefundsRupees || 0).toLocaleString('en-IN')}
+              </div>
             </div>
-            <div className="text-[10px] text-slate-500 mt-1">
-              Gross: ₹{kpiData.revenue.grossCollectionsRupees.toLocaleString('en-IN')}
+
+            {/* 3. Monthly Revenue */}
+            <div className="p-4 rounded-xl bg-[#111726] border border-slate-800 hover:border-[#49202C] transition-all">
+              <div className="flex items-center justify-between text-slate-400 mb-1">
+                <span className="text-[11px] font-semibold uppercase">Monthly Revenue</span>
+                <Clock className="w-4 h-4 text-purple-400" />
+              </div>
+              <div className="text-xl font-black font-mono text-purple-300">
+                ₹{(kpiData.revenue.monthRevenueRupees || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+              </div>
+              <div className="text-[10px] text-slate-500 mt-1">Current calendar month (IST)</div>
+            </div>
+
+            {/* 4. Online Payment Revenue */}
+            <div className="p-4 rounded-xl bg-[#111726] border border-slate-800 hover:border-[#49202C] transition-all">
+              <div className="flex items-center justify-between text-slate-400 mb-1">
+                <span className="text-[11px] font-semibold uppercase">Online Revenue</span>
+                <CreditCard className="w-4 h-4 text-cyan-400" />
+              </div>
+              <div className="text-xl font-black font-mono text-cyan-300">
+                ₹{(kpiData.revenue.onlineRevenueRupees || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+              </div>
+              <div className="text-[10px] text-slate-500 mt-1">Razorpay verified payments</div>
+            </div>
+
+            {/* 5. Offline / Counter Payment Revenue */}
+            <div className="p-4 rounded-xl bg-[#111726] border border-slate-800 hover:border-[#49202C] transition-all">
+              <div className="flex items-center justify-between text-slate-400 mb-1">
+                <span className="text-[11px] font-semibold uppercase">Offline / Counter</span>
+                <Banknote className="w-4 h-4 text-emerald-400" />
+              </div>
+              <div className="text-xl font-black font-mono text-emerald-300">
+                ₹{(kpiData.revenue.offlineRevenueRupees || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+              </div>
+              <div className="text-[10px] text-slate-500 mt-1">Cash & Counter UPI / POS</div>
+            </div>
+
+            {/* 6. Total Bookings */}
+            <div className="p-4 rounded-xl bg-[#111726] border border-slate-800 hover:border-[#49202C] transition-all">
+              <div className="flex items-center justify-between text-slate-400 mb-1">
+                <span className="text-[11px] font-semibold uppercase">Total Bookings</span>
+                <Gamepad2 className="w-4 h-4 text-amber-400" />
+              </div>
+              <div className="text-xl font-black font-heading text-white">
+                {kpiData.bookings.totalBookings || 0}
+              </div>
+              <div className="text-[10px] text-slate-500 mt-1">
+                Live: {kpiData.bookings.activeSessions || 0} &bull; Confirmed: {kpiData.bookings.confirmedBookings || 0}
+              </div>
+            </div>
+
+            {/* 7. Today's Bookings */}
+            <div className="p-4 rounded-xl bg-[#111726] border border-slate-800 hover:border-[#49202C] transition-all">
+              <div className="flex items-center justify-between text-slate-400 mb-1">
+                <span className="text-[11px] font-semibold uppercase">Today's Bookings</span>
+                <Calendar className="w-4 h-4 text-[#D7FF00]" />
+              </div>
+              <div className="text-xl font-black font-heading text-[#D7FF00]">
+                {kpiData.bookings.todayBookings || 0}
+              </div>
+              <div className="text-[10px] text-slate-500 mt-1">Scheduled for today (IST)</div>
+            </div>
+
+            {/* 8. Upcoming Bookings */}
+            <div className="p-4 rounded-xl bg-[#111726] border border-blue-500/30 hover:border-blue-400 transition-all">
+              <div className="flex items-center justify-between text-blue-400 mb-1">
+                <span className="text-[11px] font-semibold uppercase">Upcoming</span>
+                <TrendingUp className="w-4 h-4" />
+              </div>
+              <div className="text-xl font-black font-heading text-blue-300">
+                {kpiData.bookings.upcomingBookings || 0}
+              </div>
+              <div className="text-[10px] text-slate-500 mt-1">Future scheduled sessions</div>
+            </div>
+
+            {/* 9. Completed Bookings */}
+            <div className="p-4 rounded-xl bg-[#111726] border border-slate-800 hover:border-[#49202C] transition-all">
+              <div className="flex items-center justify-between text-slate-400 mb-1">
+                <span className="text-[11px] font-semibold uppercase">Completed</span>
+                <CheckCircle2 className="w-4 h-4 text-teal-400" />
+              </div>
+              <div className="text-xl font-black font-heading text-white">
+                {kpiData.bookings.completedSessions || 0}
+              </div>
+              <div className="text-[10px] text-slate-500 mt-1">Finished sessions</div>
+            </div>
+
+            {/* 10. Cancelled Bookings */}
+            <div className="p-4 rounded-xl bg-[#111726] border border-slate-800 hover:border-rose-500/40 transition-all">
+              <div className="flex items-center justify-between text-slate-400 mb-1">
+                <span className="text-[11px] font-semibold uppercase">Cancelled</span>
+                <XCircle className="w-4 h-4 text-rose-400" />
+              </div>
+              <div className="text-xl font-black font-heading text-rose-300">
+                {kpiData.bookings.cancelledBookings || 0}
+              </div>
+              <div className="text-[10px] text-slate-500 mt-1">Customer / staff void</div>
+            </div>
+
+            {/* 11. Registered Customers */}
+            <div className="p-4 rounded-xl bg-[#111726] border border-slate-800 hover:border-[#49202C] transition-all">
+              <div className="flex items-center justify-between text-slate-400 mb-1">
+                <span className="text-[11px] font-semibold uppercase">Customers</span>
+                <Users className="w-4 h-4 text-indigo-400" />
+              </div>
+              <div className="text-xl font-black font-heading text-white">
+                {kpiData.customers.registeredCustomers || 0}
+              </div>
+              <div className="text-[10px] text-slate-500 mt-1">Total registered customers</div>
+            </div>
+
+            {/* 12. Active Memberships */}
+            <div className="p-4 rounded-xl bg-[#111726] border border-amber-500/30 hover:border-amber-400 transition-all bg-amber-950/10">
+              <div className="flex items-center justify-between text-amber-400 mb-1">
+                <span className="text-[11px] font-semibold uppercase">Active Passes</span>
+                <Crown className="w-4 h-4" />
+              </div>
+              <div className="text-xl font-black font-heading text-amber-300">
+                {kpiData.customers.activeMemberships || 0}
+              </div>
+              <div className="text-[10px] text-amber-400/70 mt-1">Valid active memberships</div>
+            </div>
+
+            {/* 13. Expired Memberships */}
+            <div className="p-4 rounded-xl bg-[#111726] border border-slate-800 hover:border-slate-700 transition-all">
+              <div className="flex items-center justify-between text-slate-400 mb-1">
+                <span className="text-[11px] font-semibold uppercase">Expired Passes</span>
+                <Crown className="w-4 h-4 text-slate-500" />
+              </div>
+              <div className="text-xl font-black font-heading text-slate-300">
+                {kpiData.customers.expiredMemberships || 0}
+              </div>
+              <div className="text-[10px] text-slate-500 mt-1">Past / lapsed pass holders</div>
+            </div>
+
+            {/* 14. Outstanding / Pending Payments */}
+            <div className="p-4 rounded-xl bg-[#111726] border border-slate-800 hover:border-amber-500/40 transition-all col-span-2 sm:col-span-1 lg:col-span-2">
+              <div className="flex items-center justify-between text-slate-400 mb-1">
+                <span className="text-[11px] font-semibold uppercase">Outstanding / Pending Dues</span>
+                <AlertTriangle className="w-4 h-4 text-amber-400" />
+              </div>
+              <div className="text-xl font-black font-mono text-amber-300">
+                ₹{(kpiData.pendingPayments.amountRupees || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+              </div>
+              <div className="text-[10px] text-slate-500 mt-1">
+                {kpiData.pendingPayments.count || 0} booking{(kpiData.pendingPayments.count || 0) === 1 ? '' : 's'} with balance due
+              </div>
             </div>
           </div>
 
-          {/* 2. Today's Revenue */}
-          <div className="p-4 rounded-xl bg-[#111726] border border-slate-800 hover:border-[#49202C] transition-all">
-            <div className="flex items-center justify-between text-slate-400 mb-1">
-              <span className="text-[11px] font-semibold uppercase">Today's Revenue</span>
-              <Calendar className="w-4 h-4 text-[#D7FF00]" />
+          {/* Live Hardware Station Stats (PS5 Station 1, PS5 Station 2, Pool Table) */}
+          {kpiData.stationStats && kpiData.stationStats.length > 0 && (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+              {kpiData.stationStats.map((st) => (
+                <div
+                  key={st.deviceCode}
+                  className="p-4 rounded-xl bg-[#111726] border border-slate-800 hover:border-[#49202C] transition-all flex items-center justify-between"
+                >
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <Tv className="w-4 h-4 text-[#D7FF00]" />
+                      <span className="text-sm font-bold text-white font-heading">{st.deviceName}</span>
+                      <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-slate-800 text-slate-400">
+                        {st.deviceCode}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-400 mt-1">
+                      {st.bookingsCount} bookings &bull; {st.todayBookingsCount} today &bull; {st.bookedHours} hrs
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-base font-black font-mono text-emerald-400">
+                      ₹{(st.revenueRupees || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                    </div>
+                    <div className="text-[10px] uppercase font-semibold text-slate-500">
+                      {st.activeSessionsCount > 0 ? (
+                        <span className="text-emerald-400">{st.activeSessionsCount} Live</span>
+                      ) : (
+                        st.status
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ))}
             </div>
-            <div className="text-xl font-black font-mono text-[#FFF4E8]">
-              ₹{kpiData.revenue.todayRevenueRupees.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-            </div>
-            <div className="text-[10px] text-slate-500 mt-1">
-              Refunds: ₹{kpiData.revenue.totalRefundsRupees}
-            </div>
-          </div>
-
-          {/* 3. This Week's Revenue */}
-          <div className="p-4 rounded-xl bg-[#111726] border border-slate-800 hover:border-[#49202C] transition-all">
-            <div className="flex items-center justify-between text-slate-400 mb-1">
-              <span className="text-[11px] font-semibold uppercase">This Week</span>
-              <TrendingUp className="w-4 h-4 text-blue-400" />
-            </div>
-            <div className="text-xl font-black font-mono text-white">
-              ₹{kpiData.revenue.weekRevenueRupees.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-            </div>
-            <div className="text-[10px] text-slate-500 mt-1">Last 7 operating days</div>
-          </div>
-
-          {/* 4. This Month's Revenue */}
-          <div className="p-4 rounded-xl bg-[#111726] border border-slate-800 hover:border-[#49202C] transition-all">
-            <div className="flex items-center justify-between text-slate-400 mb-1">
-              <span className="text-[11px] font-semibold uppercase">This Month</span>
-              <Clock className="w-4 h-4 text-purple-400" />
-            </div>
-            <div className="text-xl font-black font-mono text-purple-300">
-              ₹{kpiData.revenue.monthRevenueRupees.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-            </div>
-            <div className="text-[10px] text-slate-500 mt-1">Current calendar month</div>
-          </div>
-
-          {/* 5. Total Bookings */}
-          <div className="p-4 rounded-xl bg-[#111726] border border-slate-800 hover:border-[#49202C] transition-all">
-            <div className="flex items-center justify-between text-slate-400 mb-1">
-              <span className="text-[11px] font-semibold uppercase">Total Bookings</span>
-              <Gamepad2 className="w-4 h-4 text-amber-400" />
-            </div>
-            <div className="text-xl font-black font-heading text-white">
-              {kpiData.bookings.totalBookings}
-            </div>
-            <div className="text-[10px] text-slate-500 mt-1">
-              Confirmed: {kpiData.bookings.confirmedBookings}
-            </div>
-          </div>
-
-          {/* 6. Today's Bookings */}
-          <div className="p-4 rounded-xl bg-[#111726] border border-slate-800 hover:border-[#49202C] transition-all">
-            <div className="flex items-center justify-between text-slate-400 mb-1">
-              <span className="text-[11px] font-semibold uppercase">Today's Bookings</span>
-              <Calendar className="w-4 h-4 text-[#D7FF00]" />
-            </div>
-            <div className="text-xl font-black font-heading text-[#D7FF00]">
-              {kpiData.bookings.todayBookings}
-            </div>
-            <div className="text-[10px] text-slate-500 mt-1">Scheduled for today</div>
-          </div>
-
-          {/* 7. Active Gaming Sessions */}
-          <div className="p-4 rounded-xl bg-[#111726] border border-emerald-500/30 hover:border-emerald-400 transition-all bg-emerald-950/10">
-            <div className="flex items-center justify-between text-emerald-400 mb-1">
-              <span className="text-[11px] font-bold uppercase flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
-                Live Sessions
-              </span>
-              <Tv className="w-4 h-4" />
-            </div>
-            <div className="text-xl font-black font-heading text-emerald-300">
-              {kpiData.bookings.activeSessions}
-            </div>
-            <div className="text-[10px] text-emerald-400/80 mt-1">Currently on consoles</div>
-          </div>
-
-          {/* 8. Completed Sessions */}
-          <div className="p-4 rounded-xl bg-[#111726] border border-slate-800 hover:border-[#49202C] transition-all">
-            <div className="flex items-center justify-between text-slate-400 mb-1">
-              <span className="text-[11px] font-semibold uppercase">Completed</span>
-              <CheckCircle2 className="w-4 h-4 text-teal-400" />
-            </div>
-            <div className="text-xl font-black font-heading text-white">
-              {kpiData.bookings.completedSessions}
-            </div>
-            <div className="text-[10px] text-slate-500 mt-1">Past gaming sessions</div>
-          </div>
-
-          {/* 9. Cancelled Bookings */}
-          <div className="p-4 rounded-xl bg-[#111726] border border-slate-800 hover:border-rose-500/40 transition-all">
-            <div className="flex items-center justify-between text-slate-400 mb-1">
-              <span className="text-[11px] font-semibold uppercase">Cancelled</span>
-              <XCircle className="w-4 h-4 text-rose-400" />
-            </div>
-            <div className="text-xl font-black font-heading text-rose-300">
-              {kpiData.bookings.cancelledBookings}
-            </div>
-            <div className="text-[10px] text-slate-500 mt-1">Customer / staff void</div>
-          </div>
-
-          {/* 10. Registered Customers */}
-          <div className="p-4 rounded-xl bg-[#111726] border border-slate-800 hover:border-[#49202C] transition-all">
-            <div className="flex items-center justify-between text-slate-400 mb-1">
-              <span className="text-[11px] font-semibold uppercase">Customers</span>
-              <Users className="w-4 h-4 text-indigo-400" />
-            </div>
-            <div className="text-xl font-black font-heading text-white">
-              {kpiData.customers.registeredCustomers}
-            </div>
-            <div className="text-[10px] text-slate-500 mt-1">Registered customer profiles</div>
-          </div>
-
-          {/* 11. Active Memberships */}
-          <div className="p-4 rounded-xl bg-[#111726] border border-amber-500/30 hover:border-amber-400 transition-all bg-amber-950/10">
-            <div className="flex items-center justify-between text-amber-400 mb-1">
-              <span className="text-[11px] font-semibold uppercase">Active Passes</span>
-              <Crown className="w-4 h-4" />
-            </div>
-            <div className="text-xl font-black font-heading text-amber-300">
-              {kpiData.customers.activeMemberships}
-            </div>
-            <div className="text-[10px] text-amber-400/70 mt-1">Valid monthly passes</div>
-          </div>
-
-          {/* 12. Pending Payments */}
-          <div className="p-4 rounded-xl bg-[#111726] border border-slate-800 hover:border-amber-500/40 transition-all">
-            <div className="flex items-center justify-between text-slate-400 mb-1">
-              <span className="text-[11px] font-semibold uppercase">Pending Dues</span>
-              <AlertTriangle className="w-4 h-4 text-amber-400" />
-            </div>
-            <div className="text-xl font-black font-mono text-amber-300">
-              ₹{kpiData.pendingPayments.amountRupees.toLocaleString('en-IN')}
-            </div>
-            <div className="text-[10px] text-slate-500 mt-1">
-              {kpiData.pendingPayments.count} pending transaction{kpiData.pendingPayments.count === 1 ? '' : 's'}
-            </div>
-          </div>
+          )}
         </div>
       )}
 
@@ -850,7 +937,14 @@ export const AdminAnalyticsView = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/60 font-sans">
-                  {gamePerformance.map((game, idx) => (
+                  {gamePerformance.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-8 text-center text-slate-500">
+                        No game sessions recorded for the selected period.
+                      </td>
+                    </tr>
+                  ) : (
+                    gamePerformance.map((game, idx) => (
                     <tr key={idx} className="hover:bg-slate-900/40 transition-colors">
                       <td className="py-3 px-4 font-bold text-white flex items-center gap-2">
                         {game.gameName}
@@ -874,7 +968,8 @@ export const AdminAnalyticsView = () => {
                         {game.devicesPlayedOn?.join(', ') || 'PS5 Station'}
                       </td>
                     </tr>
-                  ))}
+                  ))
+                  )}
                 </tbody>
               </table>
             </div>
@@ -943,7 +1038,14 @@ export const AdminAnalyticsView = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/60 font-sans">
-                  {customerData.topSpenders.map((cust, i) => (
+                  {customerData.topSpenders.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-8 text-center text-slate-500">
+                        No customer payments recorded yet.
+                      </td>
+                    </tr>
+                  ) : (
+                    customerData.topSpenders.map((cust, i) => (
                     <tr key={i} className="hover:bg-slate-900/40 transition-colors">
                       <td className="py-3 px-4 font-bold text-white flex items-center gap-2">
                         <div className="w-7 h-7 rounded-full bg-[#851B2B]/20 text-[#D7FF00] font-bold flex items-center justify-center text-xs">
@@ -986,7 +1088,8 @@ export const AdminAnalyticsView = () => {
                         {cust.lastPaymentAt ? new Date(cust.lastPaymentAt).toLocaleDateString('en-IN') : 'N/A'}
                       </td>
                     </tr>
-                  ))}
+                  ))
+                  )}
                 </tbody>
               </table>
             </div>
@@ -1238,7 +1341,14 @@ export const AdminAnalyticsView = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/60 font-sans">
-                  {financialPayments.payments.map((p) => (
+                  {financialPayments.payments.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="py-8 text-center text-slate-500">
+                        No payment transactions found for the selected period.
+                      </td>
+                    </tr>
+                  ) : (
+                    financialPayments.payments.map((p) => (
                     <tr key={p.id} className="hover:bg-slate-900/40 transition-colors">
                       <td className="py-3 px-4 font-mono font-bold text-white">
                         <div>{p.receiptNumber}</div>
@@ -1271,7 +1381,8 @@ export const AdminAnalyticsView = () => {
                         {new Date(p.createdAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}
                       </td>
                     </tr>
-                  ))}
+                  ))
+                  )}
                 </tbody>
               </table>
             </div>
@@ -1283,6 +1394,9 @@ export const AdminAnalyticsView = () => {
       <ReportExportModal
         isOpen={exportModalOpen}
         onClose={() => setExportModalOpen(false)}
+        initialRange={range}
+        initialStart={customStart}
+        initialEnd={customEnd}
       />
     </div>
   );

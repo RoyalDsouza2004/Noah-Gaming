@@ -56,7 +56,7 @@ async function findBookingSafely(identifier) {
  * - Temporary 15-minute slot lock
  */
 export async function createOnlineOrder({ customerId, bookingId, paymentPurpose }) {
-  const features = await getSystemFeatures();
+  const features = await getSystemFeatures({ strict: true });
   if (!features.enableOnlinePayments) {
     const err = new Error(PAYMENT_MESSAGES.ONLINE_UNAVAILABLE);
     err.status = 403;
@@ -94,15 +94,37 @@ export async function createOnlineOrder({ customerId, bookingId, paymentPurpose 
   let payableAmountPaise = 0;
   let resolvedPurpose = paymentPurpose;
 
-  const isExclusiveGTA6 = booking.game?.isExclusive || booking.game?.name === 'GTA 6';
+  const isExclusiveBooking =
+    booking.gameClassification === 'EXCLUSIVE' ||
+    Boolean(booking.game?.isExclusive) ||
+    booking.game?.name === 'GTA 6' ||
+    Boolean(booking.advanceRequired);
 
-  if (isExclusiveGTA6 && !booking.isAdvancePaid) {
-    // Mandatory GTA 6 advance payment
-    payableAmountPaise = booking.advanceAmount || Math.round(booking.totalAmount * 0.5);
+  if (isExclusiveBooking && booking.isAdvancePaid && resolvedPurpose === 'GTA6_ADVANCE') {
+    const err = new Error('Mandatory 50% advance payment has already been collected for this booking.');
+    err.status = 400;
+    throw err;
+  }
+
+  if (isExclusiveBooking && !booking.isAdvancePaid) {
+    // Prevent duplicate advance payments if a PAID advance already exists
+    const existingPaidAdvance = await Payment.findOne({
+      booking: booking._id,
+      paymentPurpose: 'GTA6_ADVANCE',
+      paymentStatus: 'PAID',
+    });
+    if (existingPaidAdvance) {
+      const err = new Error('Mandatory 50% advance payment has already been collected for this booking.');
+      err.status = 400;
+      throw err;
+    }
+
+    // Mandatory 50% advance payment in integer paise (never trust frontend amount)
+    payableAmountPaise = Math.round(booking.totalAmount / 2);
     resolvedPurpose = 'GTA6_ADVANCE';
   } else if (booking.balanceRemaining > 0) {
     payableAmountPaise = booking.balanceRemaining;
-    resolvedPurpose = resolvedPurpose || 'BOOKING_BALANCE';
+    resolvedPurpose = resolvedPurpose === 'GTA6_ADVANCE' ? 'BOOKING_BALANCE' : (resolvedPurpose || 'BOOKING_BALANCE');
   } else {
     payableAmountPaise = booking.totalAmount;
     resolvedPurpose = resolvedPurpose || 'BOOKING_FULL';
@@ -291,6 +313,7 @@ export async function verifyOnlinePayment({ orderId, paymentId, signature, userI
   // Update Booking Financial Records
   const booking = await Booking.findById(payment.booking).populate('device game customer');
   if (booking) {
+    const wasPending = booking.bookingStatus === 'PENDING';
     booking.amountPaid = (booking.amountPaid || 0) + payment.amount;
     booking.balanceRemaining = Math.max(0, booking.totalAmount - booking.amountPaid);
 
@@ -307,6 +330,23 @@ export async function verifyOnlinePayment({ orderId, paymentId, signature, userI
     booking.bookingStatus = 'CONFIRMED';
     booking.paymentExpiresAt = null; // Clear temporary hold
     await booking.save();
+
+    if (wasPending) {
+      try {
+        await createNotification({
+          recipient: booking.customer?._id || booking.customer,
+          recipientRole: 'customer',
+          title: 'Booking Confirmed! 🎮',
+          message: `Your reservation ${booking.bookingId} on ${booking.bookingDate} is confirmed.${booking.balanceRemaining > 0 ? ` Remaining ₹${booking.balanceRemaining / 100} due at venue.` : ''}`,
+          category: 'BOOKING_CONFIRMED',
+          relatedBooking: booking._id,
+          idempotencyKey: `BOOKING_CONFIRMED_${booking._id}`,
+          deliveryChannels: ['IN_APP', 'WHATSAPP'],
+        });
+      } catch (confNotifErr) {
+        console.warn('Booking confirmation notification error:', confNotifErr.message);
+      }
+    }
 
     // Consume reserved daily free-hour entitlement and record usage if applicable
     if (booking.membershipEntitlement) {
@@ -689,16 +729,33 @@ export async function recordOfflinePayment({
   const paymentId = generatePaymentId();
   const receiptNumber = generateReceiptNumber();
 
-  const isAdvance =
-    (booking.game?.isExclusive || booking.game?.name === 'GTA 6') && !booking.isAdvancePaid;
+  const isExclusiveBooking =
+    booking.gameClassification === 'EXCLUSIVE' ||
+    Boolean(booking.game?.isExclusive) ||
+    booking.game?.name === 'GTA 6' ||
+    Boolean(booking.advanceRequired);
+  const isAdvance = isExclusiveBooking && !booking.isAdvancePaid;
+
+  const normalizedMethod =
+    paymentMethod === 'CARD'
+      ? 'CARD'
+      : paymentMethod === 'COUNTER_UPI' || paymentMethod === 'UPI'
+      ? 'COUNTER_UPI'
+      : 'CASH';
+  const resolvedGateway =
+    normalizedMethod === 'CARD'
+      ? 'OFFLINE_CARD'
+      : normalizedMethod === 'COUNTER_UPI'
+      ? 'OFFLINE_COUNTER_UPI'
+      : 'OFFLINE_CASH';
 
   const payment = new Payment({
     paymentId,
     customer: targetCustomer,
     booking: booking._id,
     paymentPurpose: isAdvance ? 'GTA6_ADVANCE' : 'BOOKING_BALANCE',
-    paymentGateway: paymentMethod === 'CASH' ? 'OFFLINE_CASH' : 'OFFLINE_COUNTER_UPI',
-    paymentMethod,
+    paymentGateway: resolvedGateway,
+    paymentMethod: normalizedMethod,
     amount: amountPaise,
     currency: 'INR',
     paymentStatus: 'PAID',

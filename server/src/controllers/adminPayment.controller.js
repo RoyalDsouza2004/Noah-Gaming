@@ -22,6 +22,7 @@ export const getAdminPayments = async (req, res) => {
     const {
       status,
       paymentMethod,
+      method,
       paymentGateway,
       range,
       startDate,
@@ -32,13 +33,15 @@ export const getAdminPayments = async (req, res) => {
     } = req.query;
 
     const filter = {};
+    const andConditions = [];
 
     if (status) {
       filter.paymentStatus = status;
     }
 
-    if (paymentMethod) {
-      filter.paymentMethod = paymentMethod;
+    const resolvedMethod = paymentMethod || method;
+    if (resolvedMethod) {
+      filter.paymentMethod = resolvedMethod;
     }
 
     if (paymentGateway) {
@@ -49,10 +52,12 @@ export const getAdminPayments = async (req, res) => {
     if (range && range !== 'all_time') {
       const bounds = getISTDateBoundaries(range, startDate, endDate);
       const dateCond = { $gte: bounds.startUTC, $lte: bounds.endUTC };
-      filter.$or = [
-        { paidAt: dateCond },
-        { paidAt: null, createdAt: dateCond },
-      ];
+      andConditions.push({
+        $or: [
+          { paidAt: dateCond },
+          { paidAt: null, createdAt: dateCond },
+        ],
+      });
     } else if (startDate || endDate) {
       const dateCond = {};
       if (startDate) {
@@ -61,10 +66,12 @@ export const getAdminPayments = async (req, res) => {
       if (endDate) {
         dateCond.$lte = new Date(parseISTDateTime(endDate, '00:00').getTime() + 24 * 60 * 60 * 1000 - 1);
       }
-      filter.$or = [
-        { paidAt: dateCond },
-        { paidAt: null, createdAt: dateCond },
-      ];
+      andConditions.push({
+        $or: [
+          { paidAt: dateCond },
+          { paidAt: null, createdAt: dateCond },
+        ],
+      });
     }
 
     // Search by payment ID, transaction reference, or customer
@@ -80,13 +87,19 @@ export const getAdminPayments = async (req, res) => {
 
       const userIds = matchingUsers.map((u) => u._id);
 
-      filter.$or = [
-        { paymentId: { $regex: trimmed, $options: 'i' } },
-        { gatewayPaymentId: { $regex: trimmed, $options: 'i' } },
-        { gatewayOrderId: { $regex: trimmed, $options: 'i' } },
-        { transactionReference: { $regex: trimmed, $options: 'i' } },
-        { customer: { $in: userIds } },
-      ];
+      andConditions.push({
+        $or: [
+          { paymentId: { $regex: trimmed, $options: 'i' } },
+          { gatewayPaymentId: { $regex: trimmed, $options: 'i' } },
+          { gatewayOrderId: { $regex: trimmed, $options: 'i' } },
+          { transactionReference: { $regex: trimmed, $options: 'i' } },
+          { customer: { $in: userIds } },
+        ],
+      });
+    }
+
+    if (andConditions.length > 0) {
+      filter.$and = andConditions;
     }
 
     const pageNum = parseInt(page) || 1;

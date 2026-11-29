@@ -330,6 +330,8 @@ bookingSchema.virtual('balanceRemainingInRupees').get(function () {
 // Composite indexes for efficient availability and overlap querying
 bookingSchema.index({ device: 1, startAt: 1, endAt: 1, bookingStatus: 1 });
 bookingSchema.index({ device: 1, bookingDate: 1, bookingStatus: 1 });
+bookingSchema.index({ bookingDate: 1, bookingStatus: 1 });
+bookingSchema.index({ bookingStatus: 1, balanceRemaining: 1 });
 
 const Booking = mongoose.model('Booking', bookingSchema);
 export default Booking;

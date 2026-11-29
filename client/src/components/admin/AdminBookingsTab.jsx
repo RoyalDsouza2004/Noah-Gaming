@@ -565,8 +565,14 @@ export const AdminBookingsTab = ({ devices, games, onRefreshData }) => {
                       <div className="text-[10px] text-slate-500 dark:text-slate-400">
                         {b.paymentStatus === 'PAID' ? (
                           <span className="text-emerald-600 dark:text-emerald-400 font-semibold">PAID</span>
+                        ) : b.paymentStatus === 'PARTIALLY_PAID' ? (
+                          <span className="text-indigo-600 dark:text-indigo-400 font-semibold">
+                            PARTIALLY PAID (₹{((b.amountPaid || 0) / 100).toLocaleString('en-IN')} / Due ₹{((b.balanceRemaining || 0) / 100).toLocaleString('en-IN')})
+                          </span>
+                        ) : b.paymentStatus === 'REFUNDED' || b.paymentStatus === 'PARTIALLY_REFUNDED' ? (
+                          <span className="text-rose-600 dark:text-rose-400 font-semibold">{b.paymentStatus}</span>
                         ) : (
-                          <span className="text-amber-600 dark:text-amber-400 font-semibold">UNPAID</span>
+                          <span className="text-amber-600 dark:text-amber-400 font-semibold">{b.paymentStatus || 'UNPAID'}</span>
                         )}
                       </div>
                     </td>
@@ -690,8 +696,26 @@ export const AdminBookingsTab = ({ devices, games, onRefreshData }) => {
                 </span>
               </div>
               <div className="flex justify-between">
+                <span className="text-slate-600 dark:text-slate-400">Amount Paid:</span>
+                <span className="font-bold font-mono text-emerald-600 dark:text-emerald-400">
+                  ₹{((selectedBooking.amountPaid || 0) / 100).toLocaleString('en-IN')}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-600 dark:text-slate-400">Balance Remaining:</span>
+                <span className="font-bold font-mono text-amber-600 dark:text-amber-400">
+                  ₹{((selectedBooking.balanceRemaining || 0) / 100).toLocaleString('en-IN')}
+                </span>
+              </div>
+              <div className="flex justify-between">
                 <span className="text-slate-600 dark:text-slate-400">Payment Status:</span>
-                <span className="font-semibold text-amber-600 dark:text-amber-400">{selectedBooking.paymentStatus}</span>
+                <span className={`font-semibold ${
+                  selectedBooking.paymentStatus === 'PAID'
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : selectedBooking.paymentStatus === 'PARTIALLY_PAID'
+                    ? 'text-indigo-600 dark:text-indigo-400'
+                    : 'text-amber-600 dark:text-amber-400'
+                }`}>{selectedBooking.paymentStatus}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-600 dark:text-slate-400">Booking Status:</span>

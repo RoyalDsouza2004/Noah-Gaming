@@ -46,7 +46,7 @@ const paymentSchema = new mongoose.Schema(
     },
     paymentGateway: {
       type: String,
-      enum: ['RAZORPAY', 'OFFLINE_CASH', 'OFFLINE_COUNTER_UPI', 'MANUAL_ADJUSTMENT'],
+      enum: ['RAZORPAY', 'OFFLINE_CASH', 'OFFLINE_COUNTER_UPI', 'OFFLINE_CARD', 'MANUAL_ADJUSTMENT'],
       required: true,
       index: true,
     },
@@ -155,6 +155,8 @@ paymentSchema.virtual('refundedAmountInRupees').get(function () {
 paymentSchema.index({ customer: 1, paymentStatus: 1 });
 paymentSchema.index({ booking: 1, paymentStatus: 1 });
 paymentSchema.index({ createdAt: -1 });
+paymentSchema.index({ paymentStatus: 1, paidAt: -1, createdAt: -1 });
+paymentSchema.index({ paymentStatus: 1, paymentPurpose: 1, paidAt: -1 });
 
 const Payment = mongoose.model('Payment', paymentSchema);
 export default Payment;

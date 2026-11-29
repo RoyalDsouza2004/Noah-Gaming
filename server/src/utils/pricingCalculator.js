@@ -169,12 +169,15 @@ export async function calculateSessionPrice({
   let advanceRequired = false;
   let minimumAdvancePaise = 0;
 
-  if (game && (game.isExclusive || game.advancePaymentRequired)) {
+  if (gameClassification === 'EXCLUSIVE' || (game && game.isExclusive)) {
+    advanceRequired = true;
+    minimumAdvancePaise = Math.round(totalAmountPaise / 2); // Mandatory 50% advance of actual final booking amount
+  } else if (game && game.advancePaymentRequired) {
     advanceRequired = true;
     if (game.minimumAdvancePayment && game.minimumAdvancePayment > 0) {
       minimumAdvancePaise = Math.min(game.minimumAdvancePayment, totalAmountPaise);
     } else {
-      minimumAdvancePaise = Math.round(totalAmountPaise * 0.5); // 50% default advance
+      minimumAdvancePaise = Math.round(totalAmountPaise / 2);
     }
   }
 
@@ -185,7 +188,7 @@ export async function calculateSessionPrice({
   let membershipCoverage = null;
   let payableAmountPaise = totalAmountPaise;
 
-  if (customerId && bookingDate && !game?.isExclusive && applyMembershipBenefit) {
+  if (customerId && bookingDate && gameClassification !== 'EXCLUSIVE' && !game?.isExclusive && applyMembershipBenefit) {
     try {
       // Dynamic import to avoid circular dependency
       const { checkMembershipBookingCoverage } = await import('../services/membership.service.js');
@@ -246,7 +249,10 @@ export async function calculateSessionPrice({
           advanceRequired = false;
           minimumAdvancePaise = 0;
         } else if (advanceRequired) {
-          minimumAdvancePaise = Math.min(minimumAdvancePaise, payableAmountPaise);
+          minimumAdvancePaise =
+            gameClassification === 'EXCLUSIVE' || (game && game.isExclusive)
+              ? Math.round(payableAmountPaise / 2)
+              : Math.min(minimumAdvancePaise, payableAmountPaise);
         }
       }
     } catch (membershipErr) {
