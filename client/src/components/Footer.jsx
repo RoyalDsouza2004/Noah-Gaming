@@ -5,7 +5,7 @@ import { BUSINESS_INFO } from '../config/businessInfo.js';
 
 export const Footer = () => {
   return (
-    <footer className="mt-20 border-t border-slate-200 dark:border-[#49202C] bg-white dark:bg-[#171014] py-12 text-slate-600 dark:text-[#C7A5A8] text-sm transition-colors">
+    <footer className="relative z-10 mt-20 border-t border-slate-200 dark:border-[#49202C] bg-white dark:bg-[#171014] py-12 text-slate-600 dark:text-[#C7A5A8] text-sm transition-colors">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="grid grid-cols-1 md:grid-cols-4 gap-8 mb-8">
           {/* Brand info */}

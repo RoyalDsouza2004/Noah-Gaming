@@ -71,21 +71,26 @@ export const HomePage = ({
     fetchLoungeData();
   }, []);
 
-  // Mobile-only: Keep main hero image stationary until Address (#location) enters viewport
+  // Mobile-only: Keep main hero image stationary until Address (#location) enters viewport (and keep hidden below it so Footer stays solid)
   const locationRef = useRef(null);
   const [isLocationInView, setIsLocationInView] = useState(false);
 
   useEffect(() => {
-    const el = locationRef.current;
-    if (!el || typeof IntersectionObserver === 'undefined') return;
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        setIsLocationInView(entry.isIntersecting);
-      },
-      { threshold: 0.12 }
-    );
-    observer.observe(el);
-    return () => observer.disconnect();
+    const updateLocationVisibility = () => {
+      const el = locationRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      // Active once #location enters bottom 85% of viewport and remains active while scrolled down into Footer
+      setIsLocationInView(rect.top <= window.innerHeight * 0.85);
+    };
+
+    updateLocationVisibility();
+    window.addEventListener('scroll', updateLocationVisibility, { passive: true });
+    window.addEventListener('resize', updateLocationVisibility, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', updateLocationVisibility);
+      window.removeEventListener('resize', updateLocationVisibility);
+    };
   }, []);
 
   // Centralized dynamic rates from backend pricing rules (Fallbacks: PS5 Non-Exclusive ₹70, Exclusive ₹150, Pool ₹150)
