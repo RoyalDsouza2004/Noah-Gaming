@@ -8,14 +8,14 @@ export const BUSINESS_INFO = {
   locationShort: 'Bajagoli, Karkala',
   phones: [
     {
-      label: 'Primary Desk',
-      display: '+91 9353922505',
-      href: 'tel:+919353922505',
-    },
-    {
       label: 'Booking & Support',
       display: '+91 8105328729',
       href: 'tel:+918105328729',
+    },
+    {
+      label: 'Primary Desk',
+      display: '+91 9353922505',
+      href: 'tel:+919353922505',
     },
   ],
 };
