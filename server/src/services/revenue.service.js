@@ -125,6 +125,19 @@ export function getISTDateBoundaries(range = 'today', customStart = null, custom
 }
 
 /**
+ * Ensures any booking-linked payment references an existing, non-cancelled/non-rejected/non-expired Booking.
+ * Standalone/membership payments (booking == null) are always preserved.
+ */
+export async function getValidPaymentBookingFilter() {
+  const validBookingIds = await Booking.distinct('_id', {
+    bookingStatus: { $nin: ['CANCELLED', 'REJECTED', 'EXPIRED'] },
+  });
+  return {
+    $or: [{ booking: null }, { booking: { $exists: false } }, { booking: { $in: validBookingIds } }],
+  };
+}
+
+/**
  * Authoritative Revenue Calculation & Financial Reconciliation Engine
  *
  * Strict Accounting Rules:
@@ -146,11 +159,18 @@ export async function calculateRevenueMetrics({
 
   // Build filter for successful payments
   // Checks effective payment timestamp: paidAt if set, otherwise createdAt
+  // Excludes orphaned/deleted/cancelled/rejected/expired booking references
+  const validBookingFilter = await getValidPaymentBookingFilter();
   const paymentFilter = {
     paymentStatus: { $in: ['PAID', 'PARTIALLY_PAID', 'PARTIALLY_REFUNDED'] },
-    $or: [
-      { paidAt: { $gte: startUTC, $lte: endUTC } },
-      { paidAt: null, createdAt: { $gte: startUTC, $lte: endUTC } },
+    $and: [
+      {
+        $or: [
+          { paidAt: { $gte: startUTC, $lte: endUTC } },
+          { paidAt: null, createdAt: { $gte: startUTC, $lte: endUTC } },
+        ],
+      },
+      validBookingFilter,
     ],
   };
 

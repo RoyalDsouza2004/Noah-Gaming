@@ -12,6 +12,7 @@ import {
   getFinancialPaymentReports,
   getISTDateRange,
 } from './analytics.service.js';
+import { getValidPaymentBookingFilter } from './revenue.service.js';
 import Booking from '../models/Booking.js';
 import Payment from '../models/Payment.js';
 import User from '../models/User.js';
@@ -462,10 +463,16 @@ export async function generateReportData(reportType, query = {}) {
     case 'payments':
     case 'payment': {
       const { startUTC, endUTC, startISTStr, endISTStr } = getISTDateRange(range, startDate, endDate);
+      const validBookingFilter = await getValidPaymentBookingFilter();
       const filter = {
-        $or: [
-          { paidAt: { $gte: startUTC, $lte: endUTC } },
-          { paidAt: null, createdAt: { $gte: startUTC, $lte: endUTC } },
+        $and: [
+          {
+            $or: [
+              { paidAt: { $gte: startUTC, $lte: endUTC } },
+              { paidAt: null, createdAt: { $gte: startUTC, $lte: endUTC } },
+            ],
+          },
+          validBookingFilter,
         ],
       };
       if (query.status && query.status !== 'all') {

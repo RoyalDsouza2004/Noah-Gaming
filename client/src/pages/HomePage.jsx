@@ -5,6 +5,8 @@ import { membershipApi } from '../api/membership.js';
 import { scheduleApi } from '../api/schedule.js';
 import { CustomerMembershipSection } from '../components/membership/CustomerMembershipSection.jsx';
 import { navigate } from '../utils/navigation.js';
+import { BUSINESS_INFO } from '../config/businessInfo.js';
+import heroPoster from '../assets/noah-hero-poster.jpg';
 import {
   Gamepad2,
   Tv,
@@ -91,80 +93,89 @@ export const HomePage = ({
   return (
     <div className="space-y-16 sm:space-y-24">
       {/* ========================================================================= */}
-      {/* 1. HERO SECTION WITH GAMING POSTER & THEME-AWARE OVERLAY                  */}
+      {/* 1. HERO SECTION WITH PROMINENT GAMING POSTER & READABLE CONTENT           */}
       {/* ========================================================================= */}
-      <section className="relative overflow-hidden rounded-3xl sm:rounded-[2.5rem] border border-slate-200 dark:border-[#851B2B]/40 shadow-xl dark:shadow-2xl">
-        {/* Background Gaming Poster Imagery with Smooth Scale Effect */}
-        <div
-          className="absolute inset-0 bg-cover bg-center bg-no-repeat transition-transform duration-1000 scale-105"
-          style={{
-            backgroundImage: `url('https://images.unsplash.com/photo-1542751371-adc38448a05e?q=80&w=2070&auto=format&fit=crop')`,
-          }}
-        />
+      <section className="relative overflow-hidden rounded-3xl sm:rounded-[2.5rem] border border-slate-200 dark:border-[#851B2B]/40 bg-gradient-to-br from-white via-rose-50/60 to-slate-50 dark:from-[#171014] dark:via-[#260D17] dark:to-[#171014] shadow-xl dark:shadow-2xl">
+        <div className="absolute inset-0 dark:bg-[radial-gradient(circle_at_75%_40%,rgba(133,27,43,0.28),transparent_65%)] pointer-events-none" />
 
-        {/* Theme-Adaptive Gradient Overlay: Bright frosted glass in Light Mode, Rich Burgundy in Dark Mode */}
-        <div className="absolute inset-0 bg-gradient-to-r from-white/95 via-rose-50/90 to-white/95 dark:from-[#171014]/95 dark:via-[#260D17]/85 dark:to-[#171014]/95 backdrop-blur-[2px]" />
-        <div className="absolute inset-0 dark:bg-[radial-gradient(circle_at_50%_30%,rgba(133,27,43,0.35),transparent_70%)] pointer-events-none" />
+        <div className="relative z-10 max-w-7xl mx-auto px-5 sm:px-8 lg:px-12 py-10 sm:py-16 lg:py-20">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
+            {/* Left Column: High-Contrast Copy & Actions */}
+            <div className="lg:col-span-7 text-center lg:text-left space-y-6">
+              {/* Status Badge */}
+              <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-xs font-mono font-bold uppercase tracking-widest bg-rose-50 border border-rose-200 text-[#851B2B] dark:bg-[#851B2B]/40 dark:border-[#851B2B] dark:text-[#FFF4E8] shadow-sm">
+                <span className="w-2 h-2 rounded-full bg-[#851B2B] dark:bg-[#D7FF00] animate-pulse" />
+                NOAH GAMING • BAJAGOLI ESPORTS LOUNGE
+              </div>
 
-        <div className="relative z-10 max-w-5xl mx-auto px-5 sm:px-8 py-16 sm:py-28 text-center space-y-6">
-          {/* Status Badge */}
-          <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-xs font-mono font-bold uppercase tracking-widest bg-rose-50 border border-rose-200 text-[#851B2B] dark:bg-[#851B2B]/40 dark:border-[#851B2B] dark:text-[#FFF4E8] shadow-sm">
-            <span className="w-2 h-2 rounded-full bg-[#851B2B] dark:bg-[#D7FF00] animate-pulse" />
-            NOAH GAMING • BAJAGOLI ESPORTS LOUNGE
-          </div>
+              {/* Headline */}
+              <h1 className="text-3xl sm:text-5xl xl:text-6xl font-black font-heading uppercase tracking-wider text-slate-900 dark:text-white leading-tight">
+                PLAY • CHILL{' '}
+                <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#851B2B] via-[#A51F35] to-[#851B2B] dark:from-[#D7FF00] dark:via-[#FFF4E8] dark:to-[#F5B942]">
+                  • CONNECT
+                </span>
+              </h1>
 
-          {/* Valorant-Inspired Geometric Headline */}
-          <h1 className="text-3xl sm:text-6xl lg:text-7xl font-black font-heading uppercase tracking-wider text-slate-900 dark:text-white leading-tight">
-            PLAY • CHILL{' '}
-            <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#851B2B] via-[#A51F35] to-[#851B2B] dark:from-[#D7FF00] dark:via-[#FFF4E8] dark:to-[#F5B942]">
-              • CONNECT
-            </span>
-          </h1>
+              <p className="text-sm sm:text-lg text-slate-700 dark:text-[#E5CFD2] max-w-2xl mx-auto lg:mx-0 leading-relaxed font-sans font-medium">
+                Experience next-generation 4K 120Hz PlayStation 5 console arenas, competitive 8-ball billiards, and seamless venue bookings in Bajagoli.
+              </p>
 
-          <p className="text-sm sm:text-lg text-slate-600 dark:text-[#C7A5A8] max-w-2xl mx-auto leading-relaxed font-sans font-medium">
-            Experience next-generation 4K 120Hz PlayStation 5 console arenas, competitive 8-ball billiards, and seamless venue bookings in Bajagoli.
-          </p>
+              {/* Primary Action Buttons */}
+              <div className="flex flex-col sm:flex-row items-center lg:justify-start justify-center gap-3.5 pt-2">
+                <button
+                  onClick={() => onOpenBooking && onOpenBooking(null)}
+                  className="w-full sm:w-auto px-8 py-4 rounded-xl bg-gradient-to-r from-[#851B2B] to-[#A51F35] hover:from-[#A51F35] hover:to-[#851B2B] text-white font-black font-heading text-sm uppercase tracking-widest transition-all shadow-xl shadow-[#851B2B]/25 hover:scale-[1.03] active:scale-[0.98] flex items-center justify-center gap-2.5 border border-[#851B2B]/50"
+                >
+                  <Gamepad2 className="w-5 h-5 text-[#FFF4E8] dark:text-[#D7FF00]" />
+                  <span>BOOK YOUR SESSION</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
 
-          {/* Primary Action Buttons */}
-          <div className="flex flex-col sm:flex-row items-center justify-center gap-3.5 pt-4">
-            <button
-              onClick={() => onOpenBooking && onOpenBooking(null)}
-              className="w-full sm:w-auto px-8 py-4 rounded-xl bg-gradient-to-r from-[#851B2B] to-[#A51F35] hover:from-[#A51F35] hover:to-[#851B2B] text-white font-black font-heading text-sm uppercase tracking-widest transition-all shadow-xl shadow-[#851B2B]/25 hover:scale-[1.03] active:scale-[0.98] flex items-center justify-center gap-2.5 border border-[#851B2B]/50"
-            >
-              <Gamepad2 className="w-5 h-5 text-[#FFF4E8] dark:text-[#D7FF00]" />
-              <span>BOOK YOUR SESSION</span>
-              <ArrowRight className="w-4 h-4" />
-            </button>
+                <button
+                  onClick={() => {
+                    navigate('/pricing');
+                    const el = document.getElementById('pricing');
+                    if (el) el.scrollIntoView({ behavior: 'smooth' });
+                  }}
+                  className="w-full sm:w-auto px-6 py-4 rounded-xl bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 shadow-sm dark:bg-[#260D17]/80 dark:hover:bg-[#381322] dark:text-[#FFF4E8] dark:border-[#49202C] font-bold font-heading text-sm uppercase tracking-wider transition-all hover:scale-[1.02]"
+                >
+                  View Rates & Pricing
+                </button>
+              </div>
 
-            <button
-              onClick={() => {
-                navigate('/pricing');
-                const el = document.getElementById('pricing');
-                if (el) el.scrollIntoView({ behavior: 'smooth' });
-              }}
-              className="w-full sm:w-auto px-6 py-4 rounded-xl bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 shadow-sm dark:bg-[#260D17]/80 dark:hover:bg-[#381322] dark:text-[#FFF4E8] dark:border-[#49202C] font-bold font-heading text-sm uppercase tracking-wider transition-all hover:scale-[1.02]"
-            >
-              View Rates & Pricing
-            </button>
-          </div>
-
-          {/* Key Amenities Banner */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-8 max-w-3xl mx-auto text-xs">
-            <div className="p-3 rounded-xl bg-white/90 dark:bg-[#171014]/80 border border-slate-200 dark:border-[#49202C] flex items-center justify-center gap-2 shadow-sm">
-              <Zap className="w-4 h-4 text-[#851B2B] dark:text-[#D7FF00]" />
-              <span className="font-semibold text-slate-800 dark:text-[#FFF4E8]">4K 120Hz HDR</span>
+              {/* Key Amenities Banner */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-4 text-xs">
+                <div className="p-3 rounded-xl bg-white dark:bg-[#171014]/90 border border-slate-200 dark:border-[#49202C] flex items-center justify-center lg:justify-start gap-2 shadow-sm">
+                  <Zap className="w-4 h-4 text-[#851B2B] dark:text-[#D7FF00] shrink-0" />
+                  <span className="font-semibold text-slate-800 dark:text-[#FFF4E8]">4K 120Hz HDR</span>
+                </div>
+                <div className="p-3 rounded-xl bg-white dark:bg-[#171014]/90 border border-slate-200 dark:border-[#49202C] flex items-center justify-center lg:justify-start gap-2 shadow-sm">
+                  <Users className="w-4 h-4 text-[#851B2B] dark:text-[#F5B942] shrink-0" />
+                  <span className="font-semibold text-slate-800 dark:text-[#FFF4E8]">Up to 4-P Co-op</span>
+                </div>
+                <div className="p-3 rounded-xl bg-white dark:bg-[#171014]/90 border border-slate-200 dark:border-[#49202C] flex items-center justify-center lg:justify-start gap-2 shadow-sm">
+                  <Headphones className="w-4 h-4 text-emerald-600 dark:text-[#45C987] shrink-0" />
+                  <span className="font-semibold text-slate-800 dark:text-[#FFF4E8]">3D Spatial Audio</span>
+                </div>
+                <div className="p-3 rounded-xl bg-white dark:bg-[#171014]/90 border border-slate-200 dark:border-[#49202C] flex items-center justify-center lg:justify-start gap-2 shadow-sm">
+                  <CircleDot className="w-4 h-4 text-purple-600 dark:text-[#D7FF00] shrink-0" />
+                  <span className="font-semibold text-slate-800 dark:text-[#FFF4E8]">Pro 8-Ball Billiards</span>
+                </div>
+              </div>
             </div>
-            <div className="p-3 rounded-xl bg-white/90 dark:bg-[#171014]/80 border border-slate-200 dark:border-[#49202C] flex items-center justify-center gap-2 shadow-sm">
-              <Users className="w-4 h-4 text-[#851B2B] dark:text-[#F5B942]" />
-              <span className="font-semibold text-slate-800 dark:text-[#FFF4E8]">Up to 4-P Co-op</span>
-            </div>
-            <div className="p-3 rounded-xl bg-white/90 dark:bg-[#171014]/80 border border-slate-200 dark:border-[#49202C] flex items-center justify-center gap-2 shadow-sm">
-              <Headphones className="w-4 h-4 text-emerald-600 dark:text-[#45C987]" />
-              <span className="font-semibold text-slate-800 dark:text-[#FFF4E8]">3D Spatial Audio</span>
-            </div>
-            <div className="p-3 rounded-xl bg-white/90 dark:bg-[#171014]/80 border border-slate-200 dark:border-[#49202C] flex items-center justify-center gap-2 shadow-sm">
-              <CircleDot className="w-4 h-4 text-purple-600 dark:text-[#D7FF00]" />
-              <span className="font-semibold text-slate-800 dark:text-[#FFF4E8]">Pro 8-Ball Billiards</span>
+
+            {/* Right Column: Sharp, Unobstructed Official NOAH GAMING Poster */}
+            <div className="lg:col-span-5 flex justify-center">
+              <div className="relative w-full max-w-[340px] sm:max-w-[380px] lg:max-w-none aspect-[3/4] rounded-2xl sm:rounded-3xl overflow-hidden border-2 border-[#851B2B]/30 dark:border-[#851B2B]/60 shadow-2xl shadow-[#851B2B]/20 bg-[#7A121C]">
+                <img
+                  src={heroPoster}
+                  alt="NOAH GAMING — Play Chill Connect Esports & PS5 Lounge Poster"
+                  loading="eager"
+                  fetchPriority="high"
+                  decoding="async"
+                  className="w-full h-full object-cover object-center"
+                />
+              </div>
             </div>
           </div>
         </div>
@@ -448,10 +459,26 @@ export const HomePage = ({
               </h3>
               <p className="text-xs sm:text-sm text-slate-600 dark:text-[#C7A5A8] leading-relaxed">
                 Counter Phone & WhatsApp Support<br />
-                Tournament & Group Bookings<br />
-                <span className="font-mono text-slate-900 dark:text-white font-bold">+91 94819 74347</span>
+                Tournament & Group Bookings
               </p>
-              <span className="text-xs text-slate-400 dark:text-[#8F7275] block">support@noahclubs.in</span>
+              <div className="flex flex-col gap-1.5 pt-0.5">
+                {BUSINESS_INFO.phones.map((phone) => (
+                  <a
+                    key={phone.href}
+                    href={phone.href}
+                    className="inline-flex items-center gap-2 font-mono text-xs sm:text-sm font-bold text-slate-900 dark:text-white hover:text-[#851B2B] dark:hover:text-[#D7FF00] transition-colors w-fit"
+                  >
+                    <Phone className="w-3.5 h-3.5 text-emerald-600 dark:text-[#45C987] shrink-0" />
+                    <span>{phone.display}</span>
+                  </a>
+                ))}
+              </div>
+              <a
+                href={`mailto:${BUSINESS_INFO.email}`}
+                className="text-xs text-slate-500 dark:text-[#8F7275] hover:text-slate-900 dark:hover:text-white transition-colors block w-fit"
+              >
+                {BUSINESS_INFO.email}
+              </a>
             </div>
           </div>
         </div>

@@ -13,7 +13,11 @@ import ActivityLog from '../models/ActivityLog.js';
 import Refund from '../models/Refund.js';
 import { TIMEZONE } from '../config/constants.js';
 import { parseISTDateTime, formatISTDate } from '../utils/timeSlots.js';
-import { calculateRevenueMetrics, getISTDateBoundaries } from './revenue.service.js';
+import {
+  calculateRevenueMetrics,
+  getISTDateBoundaries,
+  getValidPaymentBookingFilter,
+} from './revenue.service.js';
 
 /**
  * Standardizes date range filtering using Indian Standard Time (Asia/Kolkata).
@@ -340,12 +344,18 @@ export async function getDashboardKPIs() {
  */
 export async function getRevenueAnalytics({ range = '30d', startDate, endDate }) {
   const { startUTC, endUTC, startISTStr, endISTStr } = getISTDateRange(range, startDate, endDate);
+  const validBookingFilter = await getValidPaymentBookingFilter();
 
   const paidMatch = {
     paymentStatus: { $in: ['PAID', 'PARTIALLY_PAID', 'PARTIALLY_REFUNDED'] },
-    $or: [
-      { paidAt: { $gte: startUTC, $lte: endUTC } },
-      { paidAt: null, createdAt: { $gte: startUTC, $lte: endUTC } },
+    $and: [
+      {
+        $or: [
+          { paidAt: { $gte: startUTC, $lte: endUTC } },
+          { paidAt: null, createdAt: { $gte: startUTC, $lte: endUTC } },
+        ],
+      },
+      validBookingFilter,
     ],
   };
 
@@ -765,14 +775,20 @@ export async function getRevenueByGame({ range = '30d', startDate, endDate }) {
  */
 export async function getRevenueByPaymentMethod({ range = '30d', startDate, endDate }) {
   const { startUTC, endUTC } = getISTDateRange(range, startDate, endDate);
+  const validBookingFilter = await getValidPaymentBookingFilter();
 
   const methodAgg = await Payment.aggregate([
     {
       $match: {
         paymentStatus: { $in: ['PAID', 'PARTIALLY_PAID', 'PARTIALLY_REFUNDED'] },
-        $or: [
-          { paidAt: { $gte: startUTC, $lte: endUTC } },
-          { paidAt: null, createdAt: { $gte: startUTC, $lte: endUTC } },
+        $and: [
+          {
+            $or: [
+              { paidAt: { $gte: startUTC, $lte: endUTC } },
+              { paidAt: null, createdAt: { $gte: startUTC, $lte: endUTC } },
+            ],
+          },
+          validBookingFilter,
         ],
       },
     },
@@ -1998,11 +2014,17 @@ export async function getFinancialPaymentReports({
   limit = 20,
 }) {
   const { startUTC, endUTC } = getISTDateRange(range, startDate, endDate);
+  const validBookingFilter = await getValidPaymentBookingFilter();
 
   const dateFilter = {
-    $or: [
-      { paidAt: { $gte: startUTC, $lte: endUTC } },
-      { paidAt: null, createdAt: { $gte: startUTC, $lte: endUTC } },
+    $and: [
+      {
+        $or: [
+          { paidAt: { $gte: startUTC, $lte: endUTC } },
+          { paidAt: null, createdAt: { $gte: startUTC, $lte: endUTC } },
+        ],
+      },
+      validBookingFilter,
     ],
   };
 

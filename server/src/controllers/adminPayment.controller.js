@@ -11,6 +11,7 @@ import {
   calculateRevenueMetrics,
   getISTDateBoundaries,
   formatReconciliationAuditTrail,
+  getValidPaymentBookingFilter,
 } from '../services/revenue.service.js';
 
 /**
@@ -97,6 +98,17 @@ export const getAdminPayments = async (req, res) => {
         ],
       });
     }
+
+    // Exclude orphaned payments whose booking record was deleted (stale test booking references),
+    // while preserving genuine membership / standalone payments (booking == null)
+    const existingBookingIds = await Booking.distinct('_id');
+    andConditions.push({
+      $or: [
+        { booking: null },
+        { booking: { $exists: false } },
+        { booking: { $in: existingBookingIds } },
+      ],
+    });
 
     if (andConditions.length > 0) {
       filter.$and = andConditions;
@@ -387,10 +399,13 @@ export const getPaymentSettings = async (req, res) => {
   try {
     const configStatus = getRazorpayConfigStatus();
 
-    // Query most recent successful Razorpay test transaction
+    const validBookingFilter = await getValidPaymentBookingFilter();
+
+    // Query most recent successful Razorpay transaction (excluding deleted/cancelled booking refs)
     const lastPayment = await Payment.findOne({
       paymentGateway: 'RAZORPAY',
       paymentStatus: 'PAID',
+      ...validBookingFilter,
     })
       .sort({ paidAt: -1, createdAt: -1 })
       .populate('customer', 'name email');
