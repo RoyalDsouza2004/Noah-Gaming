@@ -237,6 +237,9 @@ export async function checkSlotAvailability(deviceId, startAt, endAt, gameId = n
  * @param {string|Object} [gameId=null]
  */
 export async function getDeviceDailyAvailability(deviceId, dateStr, durationHours = 1, gameId = null) {
+  if (String(deviceId) === 'BOTH_PS5') {
+    return getCombinedPS5DailyAvailability(dateStr, durationHours);
+  }
   const device = await Device.findById(deviceId);
   if (!device) {
     throw new Error('Device not found');
