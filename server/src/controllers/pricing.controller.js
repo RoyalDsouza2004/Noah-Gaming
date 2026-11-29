@@ -239,10 +239,17 @@ export const calculatePrice = async (req, res) => {
       customerId = null,
       bookingDate = null,
       startTime = null,
-      bookingType = 'SHARED',
+      bookingType = 'PRIVATE',
+      isCombinedBooking = false,
+      bookingScope = null,
+      deviceIds = [],
     } = req.body;
 
-    if (!deviceId) {
+    const combinedFlag = Boolean(
+      isCombinedBooking || bookingScope === 'BOTH_PS5' || String(deviceId) === 'BOTH_PS5'
+    );
+
+    if (!deviceId && !combinedFlag) {
       return res.status(400).json({
         success: false,
         message: 'deviceId is required for price calculation',
@@ -252,7 +259,7 @@ export const calculatePrice = async (req, res) => {
     const effectiveCustomerId = customerId || req.user?._id || null;
 
     const breakdown = await calculateSessionPrice({
-      deviceId,
+      deviceId: String(deviceId) === 'BOTH_PS5' ? null : deviceId,
       gameId: isVenueSelection ? null : gameId,
       isVenueSelection: Boolean(isVenueSelection),
       pricingCategory,
@@ -262,7 +269,9 @@ export const calculatePrice = async (req, res) => {
       customerId: effectiveCustomerId,
       bookingDate,
       startTime,
-      bookingType,
+      bookingType: 'PRIVATE',
+      isCombinedBooking: combinedFlag,
+      deviceIds,
     });
 
     res.status(200).json({

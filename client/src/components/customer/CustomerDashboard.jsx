@@ -740,7 +740,11 @@ export const CustomerDashboard = ({ onOpenBooking, onOpenMyBookings, onClose, in
               {dashboardData?.upcomingBookings?.length > 0 ? (
                 <div className="p-4 rounded-xl bg-slate-950 border border-[#49202C] space-y-2 text-xs font-mono">
                   <div className="flex justify-between text-white font-bold text-sm font-heading">
-                    <span>{dashboardData.upcomingBookings[0].device?.name}</span>
+                    <span>
+                      {dashboardData.upcomingBookings[0].isCombinedBooking || dashboardData.upcomingBookings[0].devices?.length > 1
+                        ? `${dashboardData.upcomingBookings[0].devices.map((d) => d.name).join(' + ')} (Both PS5)`
+                        : dashboardData.upcomingBookings[0].device?.name}
+                    </span>
                     <span className="text-[#D7FF00]">{dashboardData.upcomingBookings[0].bookingId}</span>
                   </div>
                   <div className="text-slate-300 flex items-center gap-2">
@@ -782,7 +786,11 @@ export const CustomerDashboard = ({ onOpenBooking, onOpenMyBookings, onClose, in
               {dashboardData?.recentBookings?.slice(0, 4).map((b) => (
                 <div key={b._id} className="py-3 flex items-center justify-between">
                   <div className="space-y-0.5">
-                    <span className="font-bold text-white block">{b.device?.name}</span>
+                    <span className="font-bold text-white block">
+                      {b.isCombinedBooking || b.devices?.length > 1
+                        ? `${b.devices.map((d) => d.name).join(' + ')} (Both PS5)`
+                        : b.device?.name}
+                    </span>
                     <span className="text-slate-400 text-[11px] font-mono">
                       {b.bookingDate} ({formatBookingTimeRange(b)}) • {b.bookingType}
                     </span>
@@ -917,7 +925,11 @@ export const CustomerDashboard = ({ onOpenBooking, onOpenMyBookings, onClose, in
                   </div>
 
                   <h4 className="text-base font-bold text-white font-heading">
-                    {b.game?.name ? `${b.game.name} • ${b.device?.name || 'Station'}` : (b.device?.name || 'Gaming Station')}
+                    {b.isCombinedBooking || b.devices?.length > 1
+                      ? `Both PS5 • ${b.devices.map((d) => d.name).join(' + ')}`
+                      : b.game?.name
+                      ? `${b.game.name} • ${b.device?.name || 'Station'}`
+                      : (b.device?.name || 'Gaming Station')}
                   </h4>
 
                   <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400 font-mono">

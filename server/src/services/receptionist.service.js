@@ -81,11 +81,11 @@ export async function getReceptionistDashboardStats() {
     Booking.find({
       bookingDate: todayIST,
       bookingStatus: { $ne: 'CANCELLED' },
-    }).populate('customer device game'),
+    }).populate('customer device devices game'),
     Booking.find({
       sessionStatus: { $in: ['ACTIVE', 'EXTENDED'] },
       bookingStatus: { $ne: 'CANCELLED' },
-    }).populate('customer device game'),
+    }).populate('customer device devices game'),
     calculateRevenueMetrics({ range: 'today' }),
     Device.find({ status: { $ne: 'DELETED' } }).sort({ deviceCode: 1 }),
   ]);
@@ -497,7 +497,7 @@ export async function createWalkInBooking({
   deviceId,
   gameId = null,
   isVenueSelection = false,
-  bookingType = 'SHARED',
+  bookingType = 'PRIVATE',
   bookingDate,
   startTime,
   duration = 1,
@@ -508,19 +508,20 @@ export async function createWalkInBooking({
   transactionReference = '',
   staffUser,
   useMembershipFreeHours = false,
+  isCombinedBooking = false,
+  bookingScope = null,
 }) {
   const now = new Date();
   const todayIST = formatISTDate(now);
   const targetDate = bookingDate || todayIST;
 
-  // 1. Create booking using existing Phase 3 atomic booking engine
-  // Free hours are only applied if useMembershipFreeHours is explicitly true!
+  // 1. Create booking using existing atomic booking engine (shared sessions disabled)
   const booking = await createBookingAtomic({
     customerId,
     deviceId,
     gameId: isVenueSelection ? null : gameId,
     isVenueSelection: Boolean(isVenueSelection),
-    bookingType,
+    bookingType: 'PRIVATE',
     bookingDate: targetDate,
     startTime,
     duration,
@@ -528,6 +529,8 @@ export async function createWalkInBooking({
     notes: notes ? `Walk-in: ${notes}` : 'Walk-in booking created at reception counter',
     applyMembershipBenefit: Boolean(useMembershipFreeHours),
     isWalkIn: true,
+    isCombinedBooking: Boolean(isCombinedBooking || bookingScope === 'BOTH_PS5' || String(deviceId) === 'BOTH_PS5'),
+    bookingScope,
   });
 
   // 2. Mark as Walk-In
@@ -633,7 +636,7 @@ export async function createWalkInBooking({
   });
 
   // Populate for return
-  const populated = await Booking.findById(booking._id).populate('customer device game payments');
+  const populated = await Booking.findById(booking._id).populate('customer device devices game payments');
 
   if (paymentRecord && populated?.customer?.email) {
     sendPaymentSuccessEmail({
@@ -658,7 +661,7 @@ export async function checkInBooking({ bookingId, staffUser, paymentCollection, 
     isOid
       ? { $or: [{ bookingId: String(bookingId).toUpperCase() }, { _id: bookingId }] }
       : { bookingId: String(bookingId).toUpperCase() }
-  ).populate('customer device game payments');
+  ).populate('customer device devices game payments');
 
   if (!booking) {
     const err = new Error('Booking reservation not found.');
@@ -779,7 +782,7 @@ export async function checkInBooking({ bookingId, staffUser, paymentCollection, 
     description: `Customer checked in for session ${booking.bookingId} on ${booking.device?.name}`,
   });
 
-  const updated = await Booking.findById(booking._id).populate('customer device game payments');
+  const updated = await Booking.findById(booking._id).populate('customer device devices game payments');
 
   if (paymentRecord && updated?.customer?.email) {
     sendPaymentSuccessEmail({
@@ -849,7 +852,7 @@ export async function getActiveSessions() {
     sessionStatus: { $in: ['ACTIVE', 'EXTENDED', 'TIME_EXPIRED', 'AWAITING_RECEPTIONIST'] },
     bookingStatus: { $ne: 'CANCELLED' },
   })
-    .populate('customer device game payments')
+    .populate('customer device devices game payments')
     .sort({ endAt: 1 });
 
   return sessions.map((s) => {
@@ -910,7 +913,7 @@ export async function getActiveSessions() {
  * 9. Start Session (Explicit Start)
  */
 export async function startSession({ bookingId, staffUser }) {
-  const booking = await Booking.findById(bookingId).populate('customer device game');
+  const booking = await Booking.findById(bookingId).populate('customer device devices game');
   if (!booking) {
     const err = new Error('Booking not found');
     err.status = 404;
@@ -976,7 +979,7 @@ export async function previewSessionExtension({
   extendedDurationHours = 1,
   useMembershipFreeHours = false,
 }) {
-  const booking = await Booking.findById(bookingId).populate('customer device game');
+  const booking = await Booking.findById(bookingId).populate('customer device devices game');
   if (!booking) {
     const err = new Error('Booking not found');
     err.status = 404;
@@ -1021,43 +1024,34 @@ export async function previewSessionExtension({
     }
   }
 
-  // Check physical device conflict during extension window
+  // Check physical device conflict during extension window across all reserved consoles
+  const targetDeviceIds =
+    Array.isArray(booking.devices) && booking.devices.length > 0
+      ? booking.devices.map((d) => d._id || d)
+      : [booking.device._id];
+
   const conflictingBookings = await Booking.find({
-    device: booking.device._id,
+    $or: [{ device: { $in: targetDeviceIds } }, { devices: { $in: targetDeviceIds } }],
     bookingStatus: { $in: ['CONFIRMED', 'COMPLETED'] },
+    sessionStatus: { $ne: 'COMPLETED' },
     _id: { $ne: booking._id },
     startAt: { $lt: newEndAt },
     endAt: { $gt: previousEndAt },
-  }).populate('game');
-
-  let hasConflict = false;
-  let conflictWarning = null;
+  }).populate('game device');
 
   const isExclusiveSession = Boolean(
     booking.game?.isExclusive ||
     booking.gameClassification === 'EXCLUSIVE' ||
     (booking.game?.name && /GTA/i.test(booking.game.name))
   );
-  const isPrivateBooking = booking.bookingType === 'PRIVATE';
 
-  if ((isPrivateBooking || isExclusiveSession) && conflictingBookings.length > 0) {
+  let hasConflict = false;
+  let conflictWarning = null;
+
+  if (conflictingBookings.length > 0) {
     hasConflict = true;
     const nextB = conflictingBookings[0];
-    conflictWarning = `Station reserved by upcoming booking ${nextB.bookingId} starting at ${nextB.startTime}.`;
-  } else if (!isPrivateBooking && !isExclusiveSession) {
-    for (const conflict of conflictingBookings) {
-      if (conflict.bookingType === 'PRIVATE' || (conflict.game && conflict.game.isExclusive)) {
-        hasConflict = true;
-        conflictWarning = `Station reserved by upcoming private booking ${conflict.bookingId} at ${conflict.startTime}.`;
-        break;
-      }
-      const totalPlayers = (conflict.numberOfPlayers || 1) + booking.numberOfPlayers;
-      if (totalPlayers > booking.device.capacity) {
-        hasConflict = true;
-        conflictWarning = `Capacity of ${booking.device.name} (${booking.device.capacity} players) would be exceeded during extension.`;
-        break;
-      }
-    }
+    conflictWarning = `${booking.isCombinedBooking ? 'One of the PS5 consoles is' : 'Station is'} reserved by upcoming booking ${nextB.bookingId} starting at ${nextB.startTime}.`;
   }
 
   // Fetch customer's membership quota details
@@ -1073,6 +1067,8 @@ export async function previewSessionExtension({
     isVenueSelection: booking.isVenueSelection,
     durationMinutes: parsedDuration * 60,
     playersCount: booking.numberOfPlayers,
+    isCombinedBooking: Boolean(booking.isCombinedBooking),
+    deviceIds: targetDeviceIds,
     customerId: booking.customer?._id,
     bookingDate: booking.bookingDate,
     startTime: previousEndTime,
@@ -1180,7 +1176,7 @@ export async function extendSession({
   notes = '',
   useMembershipFreeHours = false,
 }) {
-  const booking = await Booking.findById(bookingId).populate('customer device game');
+  const booking = await Booking.findById(bookingId).populate('customer device devices game');
   if (!booking) {
     const err = new Error('Booking not found');
     err.status = 404;
@@ -1230,10 +1226,16 @@ export async function extendSession({
     throw err;
   }
 
-  // Check physical device conflict during the extension window
+  // Check physical device conflict during the extension window across all reserved consoles
+  const targetDeviceIds =
+    Array.isArray(booking.devices) && booking.devices.length > 0
+      ? booking.devices.map((d) => d._id || d)
+      : [booking.device._id];
+
   const conflictingBookings = await Booking.find({
-    device: booking.device._id,
+    $or: [{ device: { $in: targetDeviceIds } }, { devices: { $in: targetDeviceIds } }],
     bookingStatus: { $in: ['CONFIRMED', 'COMPLETED'] },
+    sessionStatus: { $ne: 'COMPLETED' },
     _id: { $ne: booking._id },
     startAt: { $lt: newEndAt },
     endAt: { $gt: previousEndAt },
@@ -1244,35 +1246,14 @@ export async function extendSession({
     booking.gameClassification === 'EXCLUSIVE' ||
     (booking.game?.name && /GTA/i.test(booking.game.name))
   );
-  const isPrivateBooking = booking.bookingType === 'PRIVATE';
 
-  if ((isPrivateBooking || isExclusiveSession) && conflictingBookings.length > 0) {
+  if (conflictingBookings.length > 0) {
     const nextB = conflictingBookings[0];
     const err = new Error(
-      `Cannot extend ${booking.device.name}: Reserved by upcoming booking ${nextB.bookingId} starting at ${nextB.startTime}.`
+      `Cannot extend ${booking.isCombinedBooking ? 'combined PS5 booking' : booking.device.name}: Reserved by upcoming booking ${nextB.bookingId} starting at ${nextB.startTime}.`
     );
     err.status = 409;
     throw err;
-  }
-
-  if (!isPrivateBooking && !isExclusiveSession) {
-    for (const conflict of conflictingBookings) {
-      if (conflict.bookingType === 'PRIVATE' || (conflict.game && conflict.game.isExclusive)) {
-        const err = new Error(
-          `Cannot extend session: Upcoming private booking ${conflict.bookingId} occupies ${booking.device.name} at ${conflict.startTime}.`
-        );
-        err.status = 409;
-        throw err;
-      }
-      const totalPlayers = (conflict.numberOfPlayers || 1) + booking.numberOfPlayers;
-      if (totalPlayers > booking.device.capacity) {
-        const err = new Error(
-          `Cannot extend session: Capacity of ${booking.device.name} (${booking.device.capacity} players) would be exceeded during extension.`
-        );
-        err.status = 409;
-        throw err;
-      }
-    }
   }
 
   // Pricing & Quota calculation
@@ -1287,6 +1268,8 @@ export async function extendSession({
     isVenueSelection: booking.isVenueSelection,
     durationMinutes: parsedDuration * 60,
     playersCount: booking.numberOfPlayers,
+    isCombinedBooking: Boolean(booking.isCombinedBooking),
+    deviceIds: targetDeviceIds,
     customerId: booking.customer?._id,
     bookingDate: booking.bookingDate,
     startTime: previousEndTime,
@@ -1447,7 +1430,7 @@ export async function extendSession({
     },
   });
 
-  const updated = await Booking.findById(booking._id).populate('customer device game payments');
+  const updated = await Booking.findById(booking._id).populate('customer device devices game payments');
 
   if (paymentRecord && updated?.customer?.email) {
     sendPaymentSuccessEmail({
@@ -1478,7 +1461,7 @@ export async function completeSession({
     isOid
       ? { $or: [{ bookingId: String(bookingId).toUpperCase() }, { _id: bookingId }] }
       : { bookingId: String(bookingId).toUpperCase() }
-  ).populate('customer device game payments');
+  ).populate('customer device devices game payments');
   if (!booking) {
     const err = new Error('Booking not found');
     err.status = 404;
@@ -1606,7 +1589,7 @@ export async function completeSession({
     },
   });
 
-  const updated = await Booking.findById(booking._id).populate('customer device game payments');
+  const updated = await Booking.findById(booking._id).populate('customer device devices game payments');
 
   if (paymentRecord && updated?.customer?.email) {
     sendPaymentSuccessEmail({
@@ -1638,7 +1621,7 @@ export async function collectReceptionistOfflinePayment({
     isOid
       ? { $or: [{ bookingId: String(bookingId).toUpperCase() }, { _id: bookingId }] }
       : { bookingId: String(bookingId).toUpperCase() }
-  ).populate('customer device game payments');
+  ).populate('customer device devices game payments');
   if (!booking) {
     const err = new Error('Booking not found');
     err.status = 404;
@@ -1809,7 +1792,7 @@ export async function getTodayBookings({ search = '', status = '', checkInStatus
   }
 
   let bookings = await Booking.find(query)
-    .populate('customer device game payments')
+    .populate('customer device devices game payments')
     .sort({ startTime: 1, createdAt: -1 });
 
   if (search && search.trim()) {
@@ -1840,7 +1823,7 @@ export async function getUpcomingBookings({ limit = 50 } = {}) {
     checkInStatus: { $ne: 'NO_SHOW' },
     endAt: { $gt: now },
   })
-    .populate('customer device game payments')
+    .populate('customer device devices game payments')
     .sort({ startAt: 1 })
     .limit(limit);
 
@@ -1853,7 +1836,7 @@ export async function getUpcomingBookings({ limit = 50 } = {}) {
 export async function getBookingDetailsForReceptionist(bookingId) {
   const booking = await Booking.findOne({
     $or: [{ bookingId: bookingId.toUpperCase() }, { _id: bookingId }],
-  }).populate('customer device game payments');
+  }).populate('customer device devices game payments');
 
   if (!booking) {
     const err = new Error('Booking not found');
@@ -1872,7 +1855,7 @@ export async function getPendingPaymentsList() {
     bookingStatus: { $nin: ['CANCELLED'] },
     balanceRemaining: { $gt: 0 },
   })
-    .populate('customer device game payments')
+    .populate('customer device devices game payments')
     .sort({ bookingDate: -1, startTime: -1 })
     .limit(100);
 

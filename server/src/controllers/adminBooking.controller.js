@@ -51,6 +51,7 @@ export const getAllBookingsAdmin = async (req, res) => {
     const [bookings, total, stats] = await Promise.all([
       Booking.find(filter)
         .populate('device', 'name deviceCode deviceType capacity')
+        .populate('devices', 'name deviceCode deviceType capacity')
         .populate('game', 'name category isExclusive')
         .populate('customer', 'name email phone')
         .sort({ startAt: -1 })

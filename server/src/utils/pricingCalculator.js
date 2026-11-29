@@ -17,6 +17,42 @@ import Game from '../models/Game.js';
  * @param {string} [options.startTime]       - HH:mm, for membership check
  * @param {string} [options.bookingType]     - 'SHARED' | 'PRIVATE'
  */
+/**
+ * Resolves the active standard PS5 pricing rule for a specific PS5 device,
+ * checking device-specific overrides before falling back to the global PS5 rule.
+ */
+export async function resolvePs5StandardRuleForDevice(deviceId) {
+  let rule = null;
+  if (deviceId) {
+    rule = await Pricing.findOne({
+      device: deviceId,
+      game: null,
+      status: 'ACTIVE',
+    });
+  }
+  if (!rule) {
+    rule =
+      (await Pricing.findOne({
+        deviceType: 'PS5',
+        game: null,
+        billingType: 'PER_PLAYER_HOURLY',
+        status: 'ACTIVE',
+      })) ||
+      (await Pricing.findOne({ deviceType: 'PS5', game: null, status: 'ACTIVE' }));
+  }
+  if (!rule) {
+    return {
+      _id: null,
+      name: 'PS5 Standard Hourly Rate',
+      deviceType: 'PS5',
+      billingType: 'PER_PLAYER_HOURLY',
+      amount: 7000,
+      currency: 'INR',
+    };
+  }
+  return rule;
+}
+
 export async function calculateSessionPrice({
   deviceId,
   gameId = null,
@@ -28,10 +64,22 @@ export async function calculateSessionPrice({
   customerId = null,
   bookingDate = null,
   startTime = null,
-  bookingType = 'SHARED',
+  bookingType = 'PRIVATE',
   applyMembershipBenefit = true,
+  isCombinedBooking = false,
+  deviceIds = [],
 }) {
-  const device = await Device.findById(deviceId);
+  let device = deviceId ? await Device.findById(deviceId) : null;
+  let combinedDevices = [];
+  if (isCombinedBooking) {
+    combinedDevices =
+      Array.isArray(deviceIds) && deviceIds.length >= 2
+        ? await Device.find({ _id: { $in: deviceIds }, deviceType: 'PS5', status: { $ne: 'INACTIVE' } }).sort({ deviceCode: 1, name: 1 })
+        : await Device.find({ deviceType: 'PS5', status: { $ne: 'INACTIVE' } }).sort({ deviceCode: 1, name: 1 });
+    if (!device && combinedDevices.length > 0) {
+      device = combinedDevices[0];
+    }
+  }
   if (!device) {
     throw new Error('Device not found for price calculation');
   }
@@ -86,24 +134,35 @@ export async function calculateSessionPrice({
     }
   }
 
-  // 3. For non-exclusive games or Select at Venue on PS5, use the standard PS5 pricing rule (not game-specific/exclusive)
-  if (!pricingRule && device.deviceType === 'PS5') {
-    pricingRule = await Pricing.findOne({
+  // 3. Combined Book Both PS5 or single PS5 standard rate
+  let combinedBreakdown = null;
+  if (isCombinedBooking && device.deviceType === 'PS5') {
+    const dev1 = combinedDevices[0] || device;
+    const dev2 = combinedDevices[1] || null;
+    const rule1 = await resolvePs5StandardRuleForDevice(dev1?._id);
+    const rule2 = await resolvePs5StandardRuleForDevice(dev2?._id);
+    const combinedAmountPaise = Math.round((rule1.amount || 7000) + (rule2.amount || 7000));
+    pricingRule = {
+      _id: rule1._id || null,
+      name: 'Combined Both PS5 Hourly Rate',
       deviceType: 'PS5',
-      game: null,
       billingType: 'PER_PLAYER_HOURLY',
-      status: 'ACTIVE',
-    }) || await Pricing.findOne({ deviceType: 'PS5', game: null, status: 'ACTIVE' });
-
-    if (!pricingRule) {
-      pricingRule = {
-        name: 'PS5 Standard Hourly Rate',
-        deviceType: 'PS5',
-        billingType: 'PER_PLAYER_HOURLY',
-        amount: 7000, // ₹70 per player per hour in paise
-        currency: 'INR',
-      };
-    }
+      amount: combinedAmountPaise,
+      currency: rule1.currency || 'INR',
+    };
+    combinedBreakdown = {
+      isCombinedBooking: true,
+      station1Name: dev1?.name || 'PS5 Station 1',
+      station2Name: dev2?.name || 'PS5 Station 2',
+      station1RatePaise: rule1.amount || 7000,
+      station2RatePaise: rule2.amount || 7000,
+      station1RateRupees: (rule1.amount || 7000) / 100,
+      station2RateRupees: (rule2.amount || 7000) / 100,
+      combinedRatePaise: combinedAmountPaise,
+      combinedRateRupees: combinedAmountPaise / 100,
+    };
+  } else if (!pricingRule && device.deviceType === 'PS5') {
+    pricingRule = await resolvePs5StandardRuleForDevice(device._id);
   }
 
   // 4. For Pool Table
@@ -143,7 +202,8 @@ export async function calculateSessionPrice({
   }
 
   const hours = Math.max(0.25, durationMinutes / 60);
-  const players = Math.max(1, playersCount);
+  // GTA 6 / Exclusive PS5 is strictly single-player (1 player max)
+  const players = gameClassification === 'EXCLUSIVE' ? 1 : Math.max(1, playersCount);
   let totalAmountPaise = 0;
 
   // On PS5 consoles, all gaming sessions (Exclusive and Non-Exclusive) calculate per player per hour
@@ -324,6 +384,7 @@ export async function calculateSessionPrice({
     advanceRequired,
     minimumAdvancePaise,
     minimumAdvanceRupees: minimumAdvancePaise / 100,
+    combinedBreakdown,
     currency: pricingRule.currency || 'INR',
   };
 }

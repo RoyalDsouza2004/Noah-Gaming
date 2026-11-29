@@ -157,17 +157,22 @@ export async function checkSlotAvailability(deviceId, startAt, endAt, gameId = n
 
   // 3. Overlapping Bookings check
   // Any active/blocking booking where startAt < slotEnd && endAt > slotStart
-  // Cancelled, rejected, expired pending holds, and completed sessions do not block availability
+  // Includes combined bookings (via `devices` array) and individual bookings (`device`).
+  // Shared sessions are completely disabled: ANY active booking reserves the entire station.
   const nowCheck = new Date();
   const overlappingBookings = await Booking.find({
-    device: device._id,
-    $or: [
-      { bookingStatus: 'CONFIRMED' },
+    $or: [{ device: device._id }, { devices: device._id }],
+    $and: [
       {
-        bookingStatus: 'PENDING',
         $or: [
-          { paymentExpiresAt: null },
-          { paymentExpiresAt: { $gt: nowCheck } },
+          { bookingStatus: 'CONFIRMED' },
+          {
+            bookingStatus: 'PENDING',
+            $or: [
+              { paymentExpiresAt: null },
+              { paymentExpiresAt: { $gt: nowCheck } },
+            ],
+          },
         ],
       },
     ],
@@ -176,9 +181,8 @@ export async function checkSlotAvailability(deviceId, startAt, endAt, gameId = n
     endAt: { $gt: startAt },
   }).populate('customer', 'name phone').populate('game');
 
-  // Check if any overlapping booking is PRIVATE
-  const privateBooking = overlappingBookings.find((b) => b.bookingType === 'PRIVATE');
-  if (privateBooking) {
+  if (overlappingBookings.length > 0) {
+    const firstBooking = overlappingBookings[0];
     return {
       status: 'FULL',
       capacity: effectiveMax,
@@ -187,13 +191,13 @@ export async function checkSlotAvailability(deviceId, startAt, endAt, gameId = n
       remainingPlayers: 0,
       hasPrivateBooking: true,
       privateBookingDetails: {
-        bookingId: privateBooking.bookingId,
-        customerName: privateBooking.customer?.name,
+        bookingId: firstBooking.bookingId,
+        customerName: firstBooking.customer?.name,
       },
       sharedBookingsCount: 0,
       canBookShared: false,
       canBookPrivate: false,
-      reason: 'Private session reserved for entire station.',
+      reason: `${device.name} is already reserved during this time interval.`,
       playerSlots: Array.from({ length: device.capacity }, (_, i) => ({
         slotNumber: i + 1,
         status: 'BOOKED',
@@ -202,118 +206,25 @@ export async function checkSlotAvailability(deviceId, startAt, endAt, gameId = n
     };
   }
 
-  const isMultiplayer = isMultiplayerGame(game);
-
-  // Check shared session compatibility for overlapping bookings
-  if (overlappingBookings.length > 0) {
-    // 1. Time interval matching: All customers sharing the session must match the complete time interval
-    const hasMismatchedTime = overlappingBookings.some(
-      (b) => b.startAt.getTime() !== startAt.getTime() || b.endAt.getTime() !== endAt.getTime()
-    );
-    if (hasMismatchedTime) {
-      return {
-        status: 'FULL',
-        capacity: effectiveMax,
-        deviceCapacity: device.capacity,
-        occupiedPlayers: device.capacity,
-        remainingPlayers: 0,
-        hasPrivateBooking: false,
-        sharedBookingsCount: overlappingBookings.length,
-        canBookShared: false,
-        canBookPrivate: false,
-        reason: 'Station is occupied by a session with a non-matching time interval.',
-        playerSlots: Array.from({ length: device.capacity }, (_, i) => ({
-          slotNumber: i + 1,
-          status: 'BOOKED',
-          bookingType: 'SHARED',
-        })),
-      };
-    }
-
-    // 2. Game compatibility: All customers sharing the session must play the same game
-    const firstWithGame = overlappingBookings.find((b) => b.game || b.isVenueSelection);
-    if (firstWithGame) {
-      const sessionGameId = firstWithGame.game ? (firstWithGame.game._id || firstWithGame.game).toString() : null;
-      const requestedGameId = game ? (game._id || game).toString() : null;
-      const isMismatchedGame = sessionGameId
-        ? (!requestedGameId || requestedGameId !== sessionGameId)
-        : (game !== null);
-
-      if (isMismatchedGame) {
-        const activeTitle = firstWithGame.game?.name || (firstWithGame.isVenueSelection ? 'Select at Venue' : 'Active Session');
-        return {
-          status: 'FULL',
-          capacity: effectiveMax,
-          deviceCapacity: device.capacity,
-          occupiedPlayers: device.capacity,
-          remainingPlayers: 0,
-          hasPrivateBooking: false,
-          sharedBookingsCount: overlappingBookings.length,
-          canBookShared: false,
-          canBookPrivate: false,
-          reason: `Station is currently running '${activeTitle}'. Shared players must join the same title.`,
-          playerSlots: Array.from({ length: device.capacity }, (_, i) => ({
-            slotNumber: i + 1,
-            status: 'BOOKED',
-            bookingType: 'SHARED',
-          })),
-        };
-      }
-    }
-  }
-
-  // Calculate shared player occupancy
-  let occupiedPlayers = 0;
-  const bookedSlots = [];
-
-  for (const booking of overlappingBookings) {
-    occupiedPlayers += booking.numberOfPlayers;
-    for (let p = 0; p < booking.numberOfPlayers; p++) {
-      bookedSlots.push({
-        slotNumber: bookedSlots.length + 1,
-        status: 'BOOKED',
-        bookingId: booking.bookingId,
-        bookingType: 'SHARED',
-        playerName: booking.customer?.name || `Player ${bookedSlots.length + 1}`,
-      });
-    }
-  }
-
-  const remainingPlayers = Math.max(0, effectiveMax - occupiedPlayers);
-
-  // Fill remaining slots up to device capacity
-  const playerSlots = [...bookedSlots];
-  for (let s = bookedSlots.length + 1; s <= device.capacity; s++) {
-    playerSlots.push({
-      slotNumber: s,
-      status: s <= effectiveMax ? 'AVAILABLE' : 'RESTRICTED',
-      bookingId: null,
-      bookingType: null,
-      playerName: null,
-    });
-  }
-
-  let status = 'AVAILABLE';
-  if (remainingPlayers === 0 || occupiedPlayers >= effectiveMax) {
-    status = 'FULL';
-  } else if (occupiedPlayers > 0) {
-    status = 'PARTIALLY_BOOKED';
-  }
-
-  // Multiplayer games MUST use shared-seat booking: canBookPrivate is strictly FALSE for multiplayer games
-  const canBookShared = bookingMode !== 'PRIVATE_ONLY' && remainingPlayers >= effectiveMin;
-  const canBookPrivate = !isMultiplayer && bookingMode !== 'SHARED' && occupiedPlayers === 0;
+  // Slot is completely free — exclusive to one booking (shared sessions disabled)
+  const playerSlots = Array.from({ length: device.capacity }, (_, i) => ({
+    slotNumber: i + 1,
+    status: i + 1 <= effectiveMax ? 'AVAILABLE' : 'RESTRICTED',
+    bookingId: null,
+    bookingType: null,
+    playerName: null,
+  }));
 
   return {
-    status,
+    status: 'AVAILABLE',
     capacity: effectiveMax,
     deviceCapacity: device.capacity,
-    occupiedPlayers,
-    remainingPlayers,
+    occupiedPlayers: 0,
+    remainingPlayers: effectiveMax,
     hasPrivateBooking: false,
-    sharedBookingsCount: overlappingBookings.length,
-    canBookShared,
-    canBookPrivate,
+    sharedBookingsCount: 0,
+    canBookShared: false,
+    canBookPrivate: true,
     playerSlots,
   };
 }
@@ -403,6 +314,110 @@ export async function getDeviceDailyAvailability(deviceId, dateStr, durationHour
   };
 }
 
+/**
+ * Generates slot-by-slot combined availability requiring BOTH PS5 consoles to be free
+ */
+export async function getCombinedPS5DailyAvailability(dateStr, durationHours = 1) {
+  const ps5Devices = await Device.find({ deviceType: 'PS5' }).sort({ deviceCode: 1, name: 1 });
+  if (ps5Devices.length < 2) {
+    throw new Error('Two PS5 consoles are required for combined booking availability.');
+  }
+
+  const [dev1, dev2] = ps5Devices;
+  const effectiveSchedule = await scheduleService.getEffectiveDaySchedule(dateStr);
+  if (effectiveSchedule.isClosed) {
+    return {
+      isCombinedBooking: true,
+      devices: ps5Devices.map((d) => ({
+        id: d._id,
+        name: d.name,
+        deviceCode: d.deviceCode,
+        deviceType: d.deviceType,
+        capacity: d.capacity,
+        status: d.status,
+      })),
+      date: dateStr,
+      durationHours,
+      isClosed: true,
+      closureReason: effectiveSchedule.reason || 'Lounge is closed on this date.',
+      scheduleType: effectiveSchedule.scheduleType,
+      slots: [],
+    };
+  }
+
+  const rawSlots = await generateDailySlots(dateStr, durationHours, effectiveSchedule);
+  const slotsWithAvailability = [];
+
+  for (const slot of rawSlots) {
+    if (slot.isPast) {
+      slotsWithAvailability.push({
+        ...slot,
+        status: 'UNAVAILABLE',
+        available: false,
+        capacity: Math.min(dev1.capacity, dev2.capacity),
+        occupiedPlayers: Math.min(dev1.capacity, dev2.capacity),
+        remainingPlayers: 0,
+        canBookShared: false,
+        canBookPrivate: false,
+        reason: 'Time slot is in the past.',
+      });
+      continue;
+    }
+
+    const [avail1, avail2] = await Promise.all([
+      checkSlotAvailability(dev1._id, slot.startAt, slot.endAt, null),
+      checkSlotAvailability(dev2._id, slot.startAt, slot.endAt, null),
+    ]);
+
+    const bothAvailable = Boolean(avail1.canBookPrivate && avail2.canBookPrivate);
+    let reason = null;
+    if (!bothAvailable) {
+      if (!avail1.canBookPrivate && !avail2.canBookPrivate) {
+        reason = 'Both PS5 consoles are unavailable for this interval.';
+      } else if (!avail1.canBookPrivate) {
+        reason = avail1.reason || `${dev1.name} is unavailable for this interval.`;
+      } else {
+        reason = avail2.reason || `${dev2.name} is unavailable for this interval.`;
+      }
+    }
+
+    slotsWithAvailability.push({
+      ...slot,
+      status: bothAvailable ? 'AVAILABLE' : 'FULL',
+      available: bothAvailable,
+      capacity: Math.min(dev1.capacity, dev2.capacity),
+      occupiedPlayers: bothAvailable ? 0 : Math.min(dev1.capacity, dev2.capacity),
+      remainingPlayers: bothAvailable ? Math.min(dev1.capacity, dev2.capacity) : 0,
+      canBookShared: false,
+      canBookPrivate: bothAvailable,
+      reason,
+    });
+  }
+
+  return {
+    isCombinedBooking: true,
+    device: {
+      id: 'BOTH_PS5',
+      name: `${dev1.name} & ${dev2.name}`,
+      deviceCode: 'BOTH_PS5',
+      deviceType: 'PS5',
+      capacity: Math.min(dev1.capacity, dev2.capacity),
+      status: dev1.status === 'ACTIVE' && dev2.status === 'ACTIVE' ? 'ACTIVE' : 'MAINTENANCE',
+    },
+    devices: ps5Devices.map((d) => ({
+      id: d._id,
+      name: d.name,
+      deviceCode: d.deviceCode,
+      deviceType: d.deviceType,
+      capacity: d.capacity,
+      status: d.status,
+    })),
+    date: dateStr,
+    durationHours,
+    slots: slotsWithAvailability,
+  };
+}
+
 const slotLocks = new Map();
 
 async function withSlotLock(key, fn) {
@@ -436,7 +451,7 @@ export async function createBookingAtomic({
   pricingCategory = null,
   gameClassification: customClassification = null,
   isVenueSelection = false,
-  bookingType = 'SHARED',
+  bookingType = 'PRIVATE',
   bookingDate, // 'YYYY-MM-DD'
   startTime,   // 'HH:mm'
   duration = 1, // in hours
@@ -446,6 +461,8 @@ export async function createBookingAtomic({
   applyMembershipBenefit = true,
   initiateOnlinePayment = false,
   isWalkIn = false,
+  isCombinedBooking = false,
+  bookingScope = null,
 }) {
   // 0. Idempotency Check: if identical idempotencyKey was already submitted by this customer, return that booking
   if (idempotencyKey && customerId) {
@@ -464,42 +481,84 @@ export async function createBookingAtomic({
     await validateCustomerAdvanceBooking({ customerId, bookingDate });
   }
 
-  // 1. Fetch and validate device
-  const device = await Device.findById(deviceId);
-  if (!device) {
-    const err = new Error('Device not found');
-    err.status = 404;
-    throw err;
-  }
+  const combinedRequested = Boolean(
+    isCombinedBooking || bookingScope === 'BOTH_PS5' || String(deviceId) === 'BOTH_PS5'
+  );
 
-  if (device.status === 'MAINTENANCE') {
-    const err = new Error(`Device '${device.name}' is currently under maintenance and cannot be booked.`);
-    err.status = 400;
-    throw err;
-  }
+  // 1. Fetch and validate device(s)
+  let device = null;
+  let targetDevices = [];
+  if (combinedRequested) {
+    const ps5Devices = await Device.find({ deviceType: 'PS5' }).sort({ deviceCode: 1, name: 1 });
+    if (ps5Devices.length < 2) {
+      const err = new Error('Both PS5 consoles must be configured to create a combined booking.');
+      err.status = 400;
+      throw err;
+    }
+    for (const d of ps5Devices.slice(0, 2)) {
+      if (d.status === 'MAINTENANCE') {
+        const err = new Error(`Device '${d.name}' is currently under maintenance, so combined booking is unavailable.`);
+        err.status = 409;
+        throw err;
+      }
+      if (d.status !== 'ACTIVE') {
+        const err = new Error(`Device '${d.name}' is not active, so combined booking is unavailable.`);
+        err.status = 409;
+        throw err;
+      }
+    }
+    targetDevices = ps5Devices.slice(0, 2);
+    device = targetDevices[0];
+  } else {
+    device = await Device.findById(deviceId);
+    if (!device) {
+      const err = new Error('Device not found');
+      err.status = 404;
+      throw err;
+    }
 
-  if (device.status !== 'ACTIVE') {
-    const err = new Error(`Device '${device.name}' is not currently active for bookings.`);
-    err.status = 400;
-    throw err;
+    if (device.status === 'MAINTENANCE') {
+      const err = new Error(`Device '${device.name}' is currently under maintenance and cannot be booked.`);
+      err.status = 400;
+      throw err;
+    }
+
+    if (device.status !== 'ACTIVE') {
+      const err = new Error(`Device '${device.name}' is not currently active for bookings.`);
+      err.status = 400;
+      throw err;
+    }
+    targetDevices = [device];
   }
 
   // Venue game selection only applies to PS5 consoles; never apply to Pool Table
-  const effectiveIsVenueSelection =
-    device.deviceType === 'PS5' ? Boolean(isVenueSelection || !gameId) : false;
   const effectivePricingCategory =
     device.deviceType === 'POOL'
       ? 'NONE'
       : customClassification || pricingCategory || 'NON_EXCLUSIVE';
 
-  // 2. Validate Game if provided (and not venue selection)
+  let effectiveIsVenueSelection =
+    device.deviceType === 'PS5' ? Boolean(isVenueSelection || !gameId) : false;
+
+  // 2. Validate Game (auto-resolve GTA 6 if EXCLUSIVE category selected without explicit gameId)
   let game = null;
-  if (gameId && !effectiveIsVenueSelection) {
+  if (effectivePricingCategory === 'EXCLUSIVE' && !gameId) {
+    game = await Game.findOne({
+      $or: [{ name: /^GTA 6$/i }, { isExclusive: true }],
+      status: { $ne: 'INACTIVE' },
+    });
+    if (game) {
+      effectiveIsVenueSelection = false;
+    }
+  } else if (gameId && (!effectiveIsVenueSelection || effectivePricingCategory === 'EXCLUSIVE')) {
     game = await Game.findById(gameId);
     if (!game) {
       const err = new Error('Selected game not found');
       err.status = 404;
       throw err;
+    }
+    if (game.isExclusive) {
+      effectiveIsVenueSelection = false;
     }
 
     // Check if game is exclusive and disabled
@@ -528,37 +587,18 @@ export async function createBookingAtomic({
     }
   }
 
-  // Exclusive & multiplayer booking mode rules
-  let effectiveBookingType = bookingType;
-  const isMultiplayer = isMultiplayerGame(game);
+  const isExclusiveSession =
+    effectivePricingCategory === 'EXCLUSIVE' || Boolean(game && game.isExclusive);
 
-  if (isMultiplayer) {
-    if (bookingType === 'PRIVATE') {
-      const err = new Error(
-        `'${game.name}' is a multiplayer game and must be booked as a Shared session. Private booking is not permitted for multiplayer titles.`
-      );
-      err.status = 400;
-      throw err;
-    }
-    effectiveBookingType = 'SHARED';
-  } else if (game) {
-    if (game.bookingMode === 'PRIVATE_ONLY' || game.isExclusive) {
-      if (bookingType === 'SHARED') {
-        const err = new Error(
-          `'${game.name}' is only available for Private sessions and cannot be booked as a Shared session.`
-        );
-        err.status = 400;
-        throw err;
-      }
-      effectiveBookingType = 'PRIVATE';
-    } else if (game.bookingMode === 'SHARED' && bookingType === 'PRIVATE') {
-      const err = new Error(
-        `'${game.name}' is configured for Shared sessions only and cannot be reserved as a Private session.`
-      );
-      err.status = 400;
-      throw err;
-    }
+  if (combinedRequested && isExclusiveSession) {
+    const err = new Error('GTA 6 is a single-console, single-player exclusive booking and cannot be combined across both PS5s.');
+    err.status = 400;
+    throw err;
   }
+
+  // Shared sessions are completely disabled across the entire booking system:
+  // Every booking reserves the entire selected station(s) for the full duration.
+  const effectiveBookingType = 'PRIVATE';
 
   // 3. Validate Date & Time
   const durationHours = parseFloat(duration);
@@ -631,6 +671,12 @@ export async function createBookingAtomic({
     throw err;
   }
 
+  if (isExclusiveSession && players > 1) {
+    const err = new Error('GTA 6 is strictly a single-player booking (1 player max).');
+    err.status = 400;
+    throw err;
+  }
+
   if (players > device.capacity) {
     const err = new Error(
       `Player count (${players}) exceeds maximum device capacity of ${device.capacity} for '${device.name}'.`
@@ -661,49 +707,26 @@ export async function createBookingAtomic({
     }
   }
 
-  // 5. Concurrency-Safe Immediate Availability Re-check wrapped in per-device lock
-  // Serializes all overlapping time intervals on the same equipment
-  const lockKey = device._id.toString();
-  return await withSlotLock(lockKey, async () => {
-    const avail = await checkSlotAvailability(device._id, startAt, endAt, game);
+  // 5. Concurrency-Safe Immediate Availability Re-check wrapped in deterministic per-device lock(s)
+  const lockIds = targetDevices.map((d) => d._id.toString()).sort();
+  const runWithLocks = (idx, fn) =>
+    idx >= lockIds.length ? fn() : withSlotLock(lockIds[idx], () => runWithLocks(idx + 1, fn));
 
-    if (avail.status === 'MAINTENANCE') {
-      const err = new Error(`Device is under maintenance for this time slot: ${avail.reason}`);
-      err.status = 409;
-      throw err;
-    }
-
-    if (effectiveBookingType === 'PRIVATE') {
+  return await runWithLocks(0, async () => {
+    for (const dev of targetDevices) {
+      const avail = await checkSlotAvailability(dev._id, startAt, endAt, game);
+      if (avail.status === 'MAINTENANCE') {
+        const err = new Error(`Device '${dev.name}' is under maintenance for this time slot: ${avail.reason}`);
+        err.status = 409;
+        throw err;
+      }
       if (!avail.canBookPrivate) {
         const err = new Error(
-          game && game.isExclusive
-            ? `Cannot reserve GTA 6 on ${device.name}: Console is already booked during this time interval. Please select the other PS5 console or an alternate slot.`
-            : 'Cannot create a Private Booking: Device is already booked or partially reserved during this time interval.'
-        );
-        err.status = 409;
-        throw err;
-      }
-    } else {
-      // SHARED
-      if (avail.hasPrivateBooking) {
-        const err = new Error(
-          'Cannot join session: A customer has reserved this entire device for a Private Booking.'
-        );
-        err.status = 409;
-        throw err;
-      }
-
-      if (!avail.canBookShared) {
-        const err = new Error(
-          avail.reason || 'This slot is not available for a shared session.'
-        );
-        err.status = 409;
-        throw err;
-      }
-
-      if (players > avail.remainingPlayers) {
-        const err = new Error(
-          `Session is almost full. Only ${avail.remainingPlayers} player position(s) remain available for '${game ? game.name : device.name}' (requested ${players}).`
+          combinedRequested
+            ? `Cannot reserve both PS5 consoles: ${dev.name} is already booked during this time interval.`
+            : isExclusiveSession
+            ? `Cannot reserve GTA 6 on ${dev.name}: Console is already booked during this time interval. Please select the other PS5 console or an alternate slot.`
+            : `${dev.name} is already reserved during this time interval.`
         );
         err.status = 409;
         throw err;
@@ -724,6 +747,8 @@ export async function createBookingAtomic({
       startTime,
       bookingType: effectiveBookingType,
       applyMembershipBenefit,
+      isCombinedBooking: combinedRequested,
+      deviceIds: targetDevices.map((d) => d._id),
     });
 
     let totalAmountPaise = pricingCalculation.totalAmountPaise;
@@ -781,9 +806,9 @@ export async function createBookingAtomic({
     const playerSlots = [];
     for (let i = 1; i <= players; i++) {
       playerSlots.push({
-        slotNumber: avail.occupiedPlayers + i,
-        playerName: i === 1 && customer?.name ? customer.name : `Player ${avail.occupiedPlayers + i}`,
-        isHost: i === 1 && avail.occupiedPlayers === 0,
+        slotNumber: i,
+        playerName: i === 1 && customer?.name ? customer.name : `Player ${i}`,
+        isHost: i === 1,
       });
     }
 
@@ -826,6 +851,8 @@ export async function createBookingAtomic({
       bookingId,
       customer: customerId,
       device: device._id,
+      isCombinedBooking: combinedRequested,
+      devices: targetDevices.map((d) => d._id),
       game: effectiveIsVenueSelection ? null : (game ? game._id : null),
       isVenueSelection: Boolean(effectiveIsVenueSelection),
       gameClassification,

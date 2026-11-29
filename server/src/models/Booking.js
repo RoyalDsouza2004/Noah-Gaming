@@ -22,6 +22,18 @@ const bookingSchema = new mongoose.Schema(
       required: [true, 'Device reference is required'],
       index: true,
     },
+    isCombinedBooking: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    devices: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'Device',
+        index: true,
+      },
+    ],
     game: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Game',
@@ -47,7 +59,7 @@ const bookingSchema = new mongoose.Schema(
       type: String,
       enum: ['SHARED', 'PRIVATE'],
       required: [true, 'Booking type is required (SHARED or PRIVATE)'],
-      default: 'SHARED',
+      default: 'PRIVATE',
       index: true,
     },
     bookingDate: {

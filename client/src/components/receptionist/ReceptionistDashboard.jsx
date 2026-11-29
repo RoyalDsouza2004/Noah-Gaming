@@ -1132,7 +1132,11 @@ export const ReceptionistDashboard = ({ onClose, initialTab = 'live', onTabChang
                               <p className="text-[11px] text-slate-500 dark:text-slate-400">{session.customer?.phone}</p>
                             </td>
                             <td className="p-3.5">
-                              <span className="font-medium text-[#171923] dark:text-slate-200">{session.device?.name}</span>
+                              <span className="font-medium text-[#171923] dark:text-slate-200">
+                                {session.isCombinedBooking || session.devices?.length > 1
+                                  ? `${session.devices.map((d) => d.name).join(' + ')} (Both PS5)`
+                                  : session.device?.name}
+                              </span>
                               <div className="flex items-center gap-1.5 mt-0.5">
                                 <span className="text-slate-500 dark:text-slate-400">{gameTitle}</span>
                                 {isGTA6 ? (
@@ -1835,7 +1839,11 @@ export const ReceptionistDashboard = ({ onClose, initialTab = 'live', onTabChang
                           <p className="text-[11px] text-slate-500 dark:text-slate-400">{b.customer?.phone}</p>
                         </td>
                         <td className="p-3.5">
-                          <span className="font-medium text-[#171923] dark:text-slate-200">{b.device?.name}</span>
+                          <span className="font-medium text-[#171923] dark:text-slate-200">
+                            {b.isCombinedBooking || b.devices?.length > 1
+                              ? `${b.devices.map((d) => d.name).join(' + ')} (Both PS5)`
+                              : b.device?.name}
+                          </span>
                           <p className="text-slate-500 dark:text-slate-400 text-[11px]">{b.game?.name || 'Open Title'}</p>
                         </td>
                         <td className="p-3.5 font-mono text-slate-700 dark:text-slate-300">
@@ -2000,7 +2008,11 @@ export const ReceptionistDashboard = ({ onClose, initialTab = 'live', onTabChang
                           <p className="text-[11px] text-slate-500 dark:text-slate-400">{b.customer?.phone}</p>
                         </td>
                         <td className="p-3.5">
-                          <span className="font-medium text-[#171923] dark:text-slate-200">{b.device?.name}</span>
+                          <span className="font-medium text-[#171923] dark:text-slate-200">
+                            {b.isCombinedBooking || b.devices?.length > 1
+                              ? `${b.devices.map((d) => d.name).join(' + ')} (Both PS5)`
+                              : b.device?.name}
+                          </span>
                           <span className="text-slate-500 dark:text-slate-400 block text-[11px]">{b.game?.name || 'Open Title'}</span>
                         </td>
                         <td className="p-3.5 font-mono text-slate-700 dark:text-slate-300">

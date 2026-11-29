@@ -314,6 +314,7 @@ export const getGamingHistory = async (req, res) => {
     const [bookings, total] = await Promise.all([
       Booking.find(query)
         .populate('device', 'name deviceCode deviceType')
+        .populate('devices', 'name deviceCode deviceType')
         .populate('game', 'name thumbnail isExclusive')
         .populate('payments', 'paymentId receiptNumber amount paymentStatus paidAt')
         .sort({ startAt: -1 })
@@ -440,11 +441,13 @@ export const getCustomerDashboard = async (req, res) => {
           startAt: { $gte: now },
         })
           .populate('device', 'name deviceCode')
+          .populate('devices', 'name deviceCode')
           .populate('game', 'name thumbnail')
           .sort({ startAt: 1 })
           .limit(3),
         Booking.find({ customer: userId })
           .populate('device', 'name deviceCode')
+          .populate('devices', 'name deviceCode')
           .populate('game', 'name thumbnail')
           .sort({ createdAt: -1 })
           .limit(5),

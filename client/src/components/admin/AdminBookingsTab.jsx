@@ -528,7 +528,9 @@ export const AdminBookingsTab = ({ devices, games, onRefreshData }) => {
                     <td className="py-3 px-4">
                       <div className="font-medium text-[#171923] dark:text-white flex items-center gap-1.5">
                         <Tv className="w-3.5 h-3.5 text-[#851B2B] dark:text-[#D7FF00]" />
-                        {b.device?.name || 'Gaming Station'}
+                        {b.isCombinedBooking || b.devices?.length > 1
+                          ? `${b.devices.map((d) => d.name).join(' + ')} (Both PS5)`
+                          : (b.device?.name || 'Gaming Station')}
                       </div>
                       <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1">
                         <Gamepad2 className="w-3 h-3 text-purple-600 dark:text-purple-400" />
@@ -657,7 +659,11 @@ export const AdminBookingsTab = ({ devices, games, onRefreshData }) => {
 
               <div className="p-3 bg-slate-50 dark:bg-slate-900/80 rounded-xl border border-slate-200 dark:border-slate-800 space-y-1">
                 <span className="text-slate-500 dark:text-slate-400 text-[10px] uppercase">Station & Game</span>
-                <div className="font-bold text-[#851B2B] dark:text-[#D7FF00] text-sm">{selectedBooking.device?.name}</div>
+                <div className="font-bold text-[#851B2B] dark:text-[#D7FF00] text-sm">
+                  {selectedBooking.isCombinedBooking || selectedBooking.devices?.length > 1
+                    ? `${selectedBooking.devices.map((d) => d.name).join(' + ')} (Both PS5)`
+                    : selectedBooking.device?.name}
+                </div>
                 <div className="text-[#171923] dark:text-white">{selectedBooking.game?.name || 'Open Choice'}</div>
                 <div className="text-slate-500 dark:text-slate-400 font-mono">Code: {selectedBooking.device?.deviceCode}</div>
               </div>

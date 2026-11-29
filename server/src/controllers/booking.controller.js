@@ -1,6 +1,7 @@
 import Booking from '../models/Booking.js';
 import {
   getDeviceDailyAvailability,
+  getCombinedPS5DailyAvailability,
   createBookingAtomic,
   cancelBookingService,
 } from '../services/booking.service.js';
@@ -34,12 +35,15 @@ export const getAvailability = async (req, res) => {
       }
     }
 
-    const availabilityData = await getDeviceDailyAvailability(
-      deviceId,
-      queryDate,
-      parseFloat(duration) || 1,
-      gameId || null
-    );
+    const isCombined = String(deviceId) === 'BOTH_PS5' || req.query.isCombinedBooking === 'true';
+    const availabilityData = isCombined
+      ? await getCombinedPS5DailyAvailability(queryDate, parseFloat(duration) || 1)
+      : await getDeviceDailyAvailability(
+          deviceId,
+          queryDate,
+          parseFloat(duration) || 1,
+          gameId || null
+        );
 
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
     res.status(200).json({
@@ -64,18 +68,21 @@ export const createCustomerBooking = async (req, res) => {
       pricingCategory,
       gameClassification,
       isVenueSelection = false,
-      bookingType = 'SHARED',
+      bookingType = 'PRIVATE',
       bookingDate,
       startTime,
       duration = 1,
       numberOfPlayers = 1,
       notes,
       initiateOnlinePayment = false,
+      isCombinedBooking = false,
+      bookingScope = null,
     } = req.body;
 
     const idempotencyKey = req.headers['idempotency-key'] || req.body.idempotencyKey || null;
+    const combinedFlag = Boolean(isCombinedBooking || bookingScope === 'BOTH_PS5' || String(deviceId) === 'BOTH_PS5');
 
-    if (!deviceId || !bookingDate || !startTime) {
+    if ((!deviceId && !combinedFlag) || !bookingDate || !startTime) {
       return res.status(400).json({
         success: false,
         message: 'deviceId, bookingDate (YYYY-MM-DD), and startTime (HH:mm) are required',
@@ -98,10 +105,13 @@ export const createCustomerBooking = async (req, res) => {
       idempotencyKey,
       initiateOnlinePayment: Boolean(initiateOnlinePayment),
       isWalkIn: false,
+      isCombinedBooking: combinedFlag,
+      bookingScope,
     });
 
     const populatedBooking = await Booking.findById(booking._id)
       .populate('device', 'name deviceCode deviceType capacity')
+      .populate('devices', 'name deviceCode deviceType capacity')
       .populate('game', 'name category thumbnail isExclusive')
       .populate('customer', 'name email phone');
 
@@ -136,6 +146,7 @@ export const getMyBookings = async (req, res) => {
     const [bookings, total] = await Promise.all([
       Booking.find(filter)
         .populate('device', 'name deviceCode deviceType capacity image')
+        .populate('devices', 'name deviceCode deviceType capacity image')
         .populate('game', 'name category thumbnail isExclusive')
         .sort({ startAt: -1 })
         .skip(skip)

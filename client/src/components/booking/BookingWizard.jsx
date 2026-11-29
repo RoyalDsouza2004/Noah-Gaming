@@ -58,6 +58,7 @@ export const BookingWizard = ({ initialDevice, initialGame, onBookingComplete, o
 
   // Station and Pricing selections
   const [selectedDevice, setSelectedDevice] = useState(initialDevice || null);
+  const [isCombinedBooking, setIsCombinedBooking] = useState(false);
   const [pricingCategory, setPricingCategory] = useState('NON_EXCLUSIVE'); // 'NON_EXCLUSIVE' | 'EXCLUSIVE' | 'NONE'
   const [navigatingKey, setNavigatingKey] = useState(null); // visual highlight before auto-nav
 
@@ -84,7 +85,7 @@ export const BookingWizard = ({ initialDevice, initialGame, onBookingComplete, o
 
   const [bookingDate, setBookingDate] = useState(todayStr);
   const [duration, setDuration] = useState(1); // in hours
-  const [bookingType, setBookingType] = useState('SHARED'); // 'SHARED' or 'PRIVATE'
+  const [bookingType, setBookingType] = useState('PRIVATE'); // Shared sessions disabled: all bookings reserve entire station
   const [numberOfPlayers, setNumberOfPlayers] = useState(1);
 
   // Availability & Slots
@@ -166,8 +167,20 @@ export const BookingWizard = ({ initialDevice, initialGame, onBookingComplete, o
     : 150;
   const poolRate = poolPlan ? Math.round(poolPlan.amount / 100) : 150;
 
+  const ps5Devices = devices.filter((d) => d.deviceType === 'PS5');
+  const getPs5DeviceRate = (device) => {
+    const devPlan = pricingPlans.find(
+      (p) => p.device && (p.device._id || p.device) === device._id && !p.game && p.status === 'ACTIVE'
+    );
+    return devPlan ? Math.round(devPlan.amount / 100) : ps5NonExclusiveRate;
+  };
+  const combinedPs5Rate =
+    ps5Devices.length >= 2
+      ? getPs5DeviceRate(ps5Devices[0]) + getPs5DeviceRate(ps5Devices[1])
+      : ps5NonExclusiveRate * 2;
+
   // Max selectable players for current station
-  const maxStationPlayers = selectedDevice?.capacity || 4;
+  const maxStationPlayers = pricingCategory === 'EXCLUSIVE' ? 1 : (selectedDevice?.capacity || 4);
 
   // Fetch real-time availability slots
   const fetchAvailability = useCallback(async () => {
@@ -177,7 +190,7 @@ export const BookingWizard = ({ initialDevice, initialGame, onBookingComplete, o
     setSelectedSlot(null);
     try {
       const res = await bookingApi.getAvailability(
-        selectedDevice._id,
+        isCombinedBooking ? 'BOTH_PS5' : selectedDevice._id,
         bookingDate,
         duration,
         null
@@ -230,10 +243,7 @@ export const BookingWizard = ({ initialDevice, initialGame, onBookingComplete, o
       return false;
     }
     const remaining = slot.remainingPlayers || 0;
-    if (bookingType === 'PRIVATE') {
-      return Boolean(slot.canBookPrivate && remaining >= numberOfPlayers);
-    }
-    return Boolean(slot.canBookShared && remaining >= numberOfPlayers);
+    return Boolean(slot.canBookPrivate && remaining >= numberOfPlayers);
   };
 
   // Check if all slots for today have already passed
@@ -248,18 +258,22 @@ export const BookingWizard = ({ initialDevice, initialGame, onBookingComplete, o
       if (!selectedDevice) return;
       setQuoteLoading(true);
       try {
-        const isPS5 = selectedDevice.deviceType === 'PS5';
+        const isPS5 = selectedDevice.deviceType === 'PS5' || isCombinedBooking;
+        const effectivePlayers = pricingCategory === 'EXCLUSIVE' ? 1 : numberOfPlayers;
         const res = await equipmentApi.calculatePrice({
-          deviceId: selectedDevice._id,
+          deviceId: isCombinedBooking ? 'BOTH_PS5' : selectedDevice._id,
           gameId: null,
           pricingCategory: isPS5 ? pricingCategory : 'NONE',
           gameClassification: isPS5 ? pricingCategory : 'NONE',
-          isVenueSelection: isPS5,
+          isVenueSelection: isPS5 && pricingCategory !== 'EXCLUSIVE',
           durationMinutes: duration * 60,
-          playersCount: numberOfPlayers,
+          playersCount: effectivePlayers,
           customerId: user?._id || null,
           bookingDate: bookingDate || null,
-          bookingType,
+          bookingType: 'PRIVATE',
+          isCombinedBooking,
+          bookingScope: isCombinedBooking ? 'BOTH_PS5' : 'SINGLE',
+          deviceIds: isCombinedBooking ? ps5Devices.slice(0, 2).map((d) => d._id) : [],
         });
         if (res.success) {
           setPricingQuote(res.data);
@@ -271,20 +285,19 @@ export const BookingWizard = ({ initialDevice, initialGame, onBookingComplete, o
       }
     };
     fetchQuote();
-  }, [selectedDevice, pricingCategory, duration, numberOfPlayers, bookingType, bookingDate, user?._id]);
+  }, [selectedDevice, isCombinedBooking, pricingCategory, duration, numberOfPlayers, bookingDate, user?._id]);
 
   // Handle Station + Pricing selection inside card -> AUTOMATIC NAVIGATION TO STEP 2
-  const handleSelectStationPricing = (device, category) => {
+  const handleSelectStationPricing = (device, category, combined = false) => {
+    setIsCombinedBooking(combined);
     setSelectedDevice(device);
     setPricingCategory(category);
-    setNavigatingKey(`${device._id}_${category}`);
-    setError('');
-
-    if (device.deviceType === 'POOL') {
-      setBookingType('SHARED');
-    } else if (category === 'EXCLUSIVE') {
-      setBookingType('PRIVATE');
+    setBookingType('PRIVATE');
+    if (category === 'EXCLUSIVE') {
+      setNumberOfPlayers(1);
     }
+    setNavigatingKey(combined ? 'BOTH_PS5' : `${device._id}_${category}`);
+    setError('');
 
     // 150ms visual ring feedback before immediate progression
     setTimeout(() => {
@@ -337,15 +350,17 @@ export const BookingWizard = ({ initialDevice, initialGame, onBookingComplete, o
     }, 180);
   };
 
-  // Derived pricing & mandatory 50% advance calculation for Exclusive PS5 bookings
+  // Derived pricing & mandatory 50% advance calculation for GTA 6 Exclusive PS5 bookings
   const isExclusiveBooking =
-    selectedDevice?.deviceType === 'PS5' && pricingCategory === 'EXCLUSIVE';
+    !isCombinedBooking && selectedDevice?.deviceType === 'PS5' && pricingCategory === 'EXCLUSIVE';
   const fallbackUnitRate =
-    selectedDevice?.deviceType === 'POOL'
+    isCombinedBooking
+      ? combinedPs5Rate
+      : selectedDevice?.deviceType === 'POOL'
       ? poolRate
       : pricingCategory === 'EXCLUSIVE'
       ? ps5ExclusiveRate
-      : ps5NonExclusiveRate;
+      : getPs5DeviceRate(selectedDevice || {});
   const computedTotalPaise = pricingQuote
     ? pricingQuote.totalAmountPaise
     : Math.round(numberOfPlayers * fallbackUnitRate * duration * 100);
@@ -381,19 +396,21 @@ export const BookingWizard = ({ initialDevice, initialGame, onBookingComplete, o
     setError('');
     setSubmitting(true);
     try {
-      const isPS5 = selectedDevice.deviceType === 'PS5';
+      const isPS5 = selectedDevice.deviceType === 'PS5' || isCombinedBooking;
       const payload = {
-        deviceId: selectedDevice._id,
+        deviceId: isCombinedBooking ? 'BOTH_PS5' : selectedDevice._id,
         gameId: null,
         pricingCategory: isPS5 ? pricingCategory : 'NONE',
         gameClassification: isPS5 ? pricingCategory : 'NONE',
-        isVenueSelection: isPS5,
-        bookingType: isPS5 ? bookingType : bookingType,
+        isVenueSelection: isPS5 && pricingCategory !== 'EXCLUSIVE',
+        bookingType: 'PRIVATE',
         bookingDate,
         startTime: selectedSlot.startTime,
         duration,
-        numberOfPlayers,
+        numberOfPlayers: pricingCategory === 'EXCLUSIVE' ? 1 : numberOfPlayers,
         initiateOnlinePayment: false,
+        isCombinedBooking,
+        bookingScope: isCombinedBooking ? 'BOTH_PS5' : 'SINGLE',
       };
 
       const res = await bookingApi.createBooking(payload);
@@ -439,19 +456,21 @@ export const BookingWizard = ({ initialDevice, initialGame, onBookingComplete, o
     try {
       let targetBooking = confirmedBooking;
       if (!targetBooking) {
-        const isPS5 = selectedDevice.deviceType === 'PS5';
+        const isPS5 = selectedDevice.deviceType === 'PS5' || isCombinedBooking;
         const payload = {
-          deviceId: selectedDevice._id,
+          deviceId: isCombinedBooking ? 'BOTH_PS5' : selectedDevice._id,
           gameId: null,
           pricingCategory: isPS5 ? pricingCategory : 'NONE',
           gameClassification: isPS5 ? pricingCategory : 'NONE',
-          isVenueSelection: isPS5,
-          bookingType: isPS5 ? bookingType : bookingType,
+          isVenueSelection: isPS5 && pricingCategory !== 'EXCLUSIVE',
+          bookingType: 'PRIVATE',
           bookingDate,
           startTime: selectedSlot.startTime,
           duration,
-          numberOfPlayers,
+          numberOfPlayers: pricingCategory === 'EXCLUSIVE' ? 1 : numberOfPlayers,
           initiateOnlinePayment: true,
+          isCombinedBooking,
+          bookingScope: isCombinedBooking ? 'BOTH_PS5' : 'SINGLE',
         };
         const res = await bookingApi.createBooking(payload);
         if (!res.success || !res.data?.booking) {
@@ -619,11 +638,11 @@ export const BookingWizard = ({ initialDevice, initialGame, onBookingComplete, o
               </p>
             </div>
 
-            {/* Station Options Cards: Pricing options embedded directly inside each card */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {/* Station Options Cards: PS5 Stations (Standard + GTA 6), Book Both PS5, and Pool Table */}
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
               {devices.map((device) => {
                 const isPS5 = device.deviceType === 'PS5';
-                const isPool = device.deviceType === 'POOL';
+                const stationRate = isPS5 ? getPs5DeviceRate(device) : poolRate;
 
                 return (
                   <div
@@ -654,7 +673,7 @@ export const BookingWizard = ({ initialDevice, initialGame, onBookingComplete, o
                         <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 line-clamp-2">
                           {device.description ||
                             (isPS5
-                              ? '4K 120Hz Sony PlayStation 5 lounge console'
+                              ? '4K 120Hz Sony PlayStation 5 • Full Private Station'
                               : 'Championship grade 8-ball billiards pool table')}
                         </p>
                       </div>
@@ -665,23 +684,23 @@ export const BookingWizard = ({ initialDevice, initialGame, onBookingComplete, o
                           {device.capacity} Players
                         </span>
                         <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
-                          ● Station Ready
+                          ● Private Station
                         </span>
                       </div>
                     </div>
 
-                    {/* Card Bottom: Embedded Pricing Options Directly Inside The Card */}
+                    {/* Card Bottom: Embedded Options Directly Inside The Card */}
                     <div className="mt-5 pt-3.5 border-t border-slate-200 dark:border-slate-800/80">
                       {isPS5 ? (
                         <div className="space-y-2">
                           <span className="text-[10px] uppercase font-bold tracking-wider text-slate-500 dark:text-slate-400 block mb-1">
-                            Select Category to Continue:
+                            Select Experience:
                           </span>
                           <div className="grid grid-cols-2 gap-2">
-                            {/* Non-Exclusive Button Inside Station Card */}
+                            {/* Standard Gaming Button Inside Station Card */}
                             <button
                               type="button"
-                              onClick={() => handleSelectStationPricing(device, 'NON_EXCLUSIVE')}
+                              onClick={() => handleSelectStationPricing(device, 'NON_EXCLUSIVE', false)}
                               className={`p-2.5 rounded-xl border text-left transition-all group flex flex-col justify-between ${
                                 navigatingKey === `${device._id}_NON_EXCLUSIVE`
                                   ? 'bg-[#851B2B] text-white border-[#851B2B] ring-2 ring-[#851B2B]'
@@ -689,11 +708,11 @@ export const BookingWizard = ({ initialDevice, initialGame, onBookingComplete, o
                               }`}
                             >
                               <span className="text-[10px] font-black font-heading tracking-wider text-emerald-600 dark:text-emerald-400 uppercase">
-                                NON-EXCLUSIVE
+                                STANDARD
                               </span>
                               <div className="mt-1">
                                 <span className="text-base font-black font-heading text-slate-900 dark:text-white block">
-                                  ₹{ps5NonExclusiveRate}
+                                  ₹{stationRate}
                                 </span>
                                 <span className="text-[9px] text-slate-500 dark:text-slate-400 block font-mono">
                                   / hr / player
@@ -704,29 +723,29 @@ export const BookingWizard = ({ initialDevice, initialGame, onBookingComplete, o
                               </span>
                             </button>
 
-                            {/* Exclusive Button Inside Station Card */}
+                            {/* GTA 6 Dedicated Single-Player Exclusive Button */}
                             <button
                               type="button"
-                              onClick={() => handleSelectStationPricing(device, 'EXCLUSIVE')}
+                              onClick={() => handleSelectStationPricing(device, 'EXCLUSIVE', false)}
                               className={`p-2.5 rounded-xl border text-left transition-all group flex flex-col justify-between ${
                                 navigatingKey === `${device._id}_EXCLUSIVE`
                                   ? 'bg-[#851B2B] text-white border-[#851B2B] ring-2 ring-[#851B2B]'
-                                  : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 hover:border-[#851B2B] hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-95'
+                                  : 'bg-amber-50/60 dark:bg-amber-950/20 border-amber-300/70 dark:border-amber-500/40 hover:border-[#851B2B] hover:bg-amber-50 dark:hover:bg-amber-950/35 active:scale-95'
                               }`}
                             >
-                              <span className="text-[10px] font-black font-heading tracking-wider text-amber-600 dark:text-[#F5B942] uppercase">
-                                EXCLUSIVE
+                              <span className="text-[10px] font-black font-heading tracking-wider text-amber-700 dark:text-[#F5B942] uppercase">
+                                GTA 6
                               </span>
                               <div className="mt-1">
                                 <span className="text-base font-black font-heading text-slate-900 dark:text-white block">
                                   ₹{ps5ExclusiveRate}
                                 </span>
                                 <span className="text-[9px] text-slate-500 dark:text-slate-400 block font-mono">
-                                  / hr / player
+                                  / hr • 1P Only
                                 </span>
                               </div>
                               <span className="text-[10px] font-bold text-[#851B2B] dark:text-[#D7FF00] mt-1.5 flex items-center gap-0.5 group-hover:translate-x-0.5 transition-transform">
-                                Book &rarr;
+                                Play GTA 6 &rarr;
                               </span>
                             </button>
                           </div>
@@ -736,7 +755,7 @@ export const BookingWizard = ({ initialDevice, initialGame, onBookingComplete, o
                           {/* Pool Table Direct Button Inside Card */}
                           <button
                             type="button"
-                            onClick={() => handleSelectStationPricing(device, 'NONE')}
+                            onClick={() => handleSelectStationPricing(device, 'NONE', false)}
                             className={`w-full p-3 rounded-xl border text-center transition-all group flex items-center justify-between ${
                               navigatingKey === `${device._id}_NONE`
                                 ? 'bg-[#851B2B] text-white border-[#851B2B] ring-2 ring-[#851B2B]'
@@ -761,6 +780,76 @@ export const BookingWizard = ({ initialDevice, initialGame, onBookingComplete, o
                   </div>
                 );
               })}
+
+              {/* Dedicated Card: Book Both PS5 Consoles Together */}
+              {ps5Devices.length >= 2 && (
+                <div className="p-5 rounded-2xl border-2 border-[#851B2B]/50 dark:border-[#D7FF00]/40 bg-gradient-to-br from-rose-50/80 via-white to-amber-50/40 dark:from-[#260D17] dark:via-slate-900/90 dark:to-[#171014] shadow-lg flex flex-col justify-between transition-all">
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div className="p-2.5 rounded-xl bg-[#851B2B] text-white dark:bg-[#D7FF00] dark:text-[#171014] shadow-sm">
+                        <Gamepad2 className="w-5 h-5" />
+                      </div>
+                      <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-[#851B2B]/10 dark:bg-[#D7FF00]/15 text-[#851B2B] dark:text-[#D7FF00] font-black border border-[#851B2B]/30 dark:border-[#D7FF00]/30">
+                        DUAL CONSOLE
+                      </span>
+                    </div>
+
+                    <div>
+                      <h4 className="font-black text-slate-900 dark:text-white text-base font-heading uppercase tracking-wide">
+                        Book Both PS5
+                      </h4>
+                      <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">
+                        Reserves {ps5Devices[0].name} &amp; {ps5Devices[1].name} together for tournaments or squad nights.
+                      </p>
+                    </div>
+
+                    <div className="pt-2 flex items-center justify-between text-xs text-slate-600 dark:text-slate-300">
+                      <span className="flex items-center gap-1 font-medium">
+                        <Users className="w-3.5 h-3.5 text-[#851B2B] dark:text-[#D7FF00]" /> Both Stations Locked
+                      </span>
+                      <span className="text-[10px] font-bold text-[#851B2B] dark:text-[#F5B942]">
+                        ₹{getPs5DeviceRate(ps5Devices[0])} + ₹{getPs5DeviceRate(ps5Devices[1])}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="mt-5 pt-3.5 border-t border-[#851B2B]/20 dark:border-[#49202C]">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleSelectStationPricing(
+                          {
+                            _id: 'BOTH_PS5',
+                            name: `${ps5Devices[0].name} & ${ps5Devices[1].name}`,
+                            deviceCode: 'BOTH_PS5',
+                            deviceType: 'PS5',
+                            capacity: Math.min(ps5Devices[0].capacity || 4, ps5Devices[1].capacity || 4),
+                          },
+                          'NON_EXCLUSIVE',
+                          true
+                        )
+                      }
+                      className={`w-full p-3 rounded-xl border text-left transition-all group flex items-center justify-between ${
+                        navigatingKey === 'BOTH_PS5'
+                          ? 'bg-[#851B2B] text-white border-[#851B2B] ring-2 ring-[#851B2B]'
+                          : 'bg-[#851B2B] hover:bg-[#6e1623] text-white border-[#851B2B] shadow-md shadow-[#851B2B]/25 active:scale-95'
+                      }`}
+                    >
+                      <div>
+                        <span className="text-[10px] font-black font-heading tracking-wider text-rose-100 dark:text-[#D7FF00] uppercase block">
+                          COMBINED RATE
+                        </span>
+                        <span className="text-base font-black font-heading text-white block">
+                          ₹{combinedPs5Rate} <span className="text-[10px] font-normal text-rose-100 font-mono">/ hr / player</span>
+                        </span>
+                      </div>
+                      <span className="text-xs font-black font-heading uppercase tracking-wider flex items-center gap-1 group-hover:translate-x-1 transition-transform">
+                        Book Both &rarr;
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -778,11 +867,13 @@ export const BookingWizard = ({ initialDevice, initialGame, onBookingComplete, o
                 </span>
                 <span className="text-slate-400">•</span>
                 <span className="font-mono px-2 py-0.5 rounded bg-slate-200 dark:bg-slate-800 font-bold text-[#851B2B] dark:text-[#D7FF00]">
-                  {selectedDevice?.deviceType === 'POOL'
+                  {isCombinedBooking
+                    ? `BOTH PS5 (₹${combinedPs5Rate}/player/hr)`
+                    : selectedDevice?.deviceType === 'POOL'
                     ? `Tournament Table (₹${poolRate}/hr)`
                     : pricingCategory === 'EXCLUSIVE'
-                    ? `EXCLUSIVE (₹${ps5ExclusiveRate}/player/hr)`
-                    : `NON-EXCLUSIVE (₹${ps5NonExclusiveRate}/player/hr)`}
+                    ? `GTA 6 • 1P Exclusive (₹${ps5ExclusiveRate}/hr)`
+                    : `STANDARD (₹${fallbackUnitRate}/player/hr)`}
                 </span>
               </div>
               <button
@@ -794,8 +885,8 @@ export const BookingWizard = ({ initialDevice, initialGame, onBookingComplete, o
               </button>
             </div>
 
-            {/* Configurable Details: Date, Duration, Mode, Players */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+            {/* Configurable Details: Date, Duration, Players */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
               {/* 1. Date */}
               <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800 space-y-2">
                 <label className="text-[11px] font-bold font-heading uppercase tracking-wider text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
@@ -833,58 +924,34 @@ export const BookingWizard = ({ initialDevice, initialGame, onBookingComplete, o
                 </div>
               </div>
 
-              {/* 3. Number of Players */}
+              {/* 3. Number of Players (Locked to 1P for GTA 6; no shared sessions) */}
               <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800 space-y-2">
                 <label className="text-[11px] font-bold font-heading uppercase tracking-wider text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
                   <Users className="w-3.5 h-3.5 text-[#851B2B] dark:text-[#D7FF00]" /> 3. Players
                 </label>
-                <div className="grid grid-cols-4 gap-1">
-                  {[1, 2, 3, 4].slice(0, maxStationPlayers).map((num) => (
-                    <button
-                      key={num}
-                      type="button"
-                      onClick={() => setNumberOfPlayers(num)}
-                      className={`py-2 rounded-lg text-xs font-bold font-heading transition-all ${
-                        numberOfPlayers === num
-                          ? 'bg-[#851B2B] text-white shadow-sm'
-                          : 'bg-white dark:bg-[#171014] text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 hover:border-slate-400'
-                      }`}
-                    >
-                      {num}P
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* 4. Booking Mode (Shared vs Private) */}
-              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800 space-y-2">
-                <label className="text-[11px] font-bold font-heading uppercase tracking-wider text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
-                  <Shield className="w-3.5 h-3.5 text-[#851B2B] dark:text-[#D7FF00]" /> 4. Mode
-                </label>
-                <div className="grid grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setBookingType('SHARED')}
-                    className={`py-2 rounded-lg text-xs font-bold font-heading transition-all ${
-                      bookingType === 'SHARED'
-                        ? 'bg-[#851B2B] text-white shadow-sm'
-                        : 'bg-white dark:bg-[#171014] text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 hover:border-slate-400'
-                    }`}
-                  >
-                    Shared
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setBookingType('PRIVATE')}
-                    className={`py-2 rounded-lg text-xs font-bold font-heading transition-all ${
-                      bookingType === 'PRIVATE'
-                        ? 'bg-[#851B2B] text-white shadow-sm'
-                        : 'bg-white dark:bg-[#171014] text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 hover:border-slate-400'
-                    }`}
-                  >
-                    Private
-                  </button>
-                </div>
+                {pricingCategory === 'EXCLUSIVE' ? (
+                  <div className="py-2 px-3 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-700 dark:text-[#F5B942] text-xs font-bold font-heading flex items-center justify-between">
+                    <span>1 Player (GTA 6 Single-Player)</span>
+                    <Lock className="w-3.5 h-3.5 shrink-0" />
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-4 gap-1">
+                    {[1, 2, 3, 4].slice(0, maxStationPlayers).map((num) => (
+                      <button
+                        key={num}
+                        type="button"
+                        onClick={() => setNumberOfPlayers(num)}
+                        className={`py-2 rounded-lg text-xs font-bold font-heading transition-all ${
+                          numberOfPlayers === num
+                            ? 'bg-[#851B2B] text-white shadow-sm'
+                            : 'bg-white dark:bg-[#171014] text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 hover:border-slate-400'
+                        }`}
+                      >
+                        {num}P
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -1018,11 +1085,13 @@ export const BookingWizard = ({ initialDevice, initialGame, onBookingComplete, o
                 <div>
                   <span className="text-slate-500 dark:text-slate-400 block text-[11px]">Pricing Category</span>
                   <span className="font-bold text-sm text-[#851B2B] dark:text-[#D7FF00] mt-0.5 block">
-                    {selectedDevice?.deviceType === 'POOL'
+                    {isCombinedBooking
+                      ? 'Both PS5 Consoles (Standard)'
+                      : selectedDevice?.deviceType === 'POOL'
                       ? 'Tournament Pool Table'
                       : pricingCategory === 'EXCLUSIVE'
-                      ? 'Exclusive PS5 Game'
-                      : 'Non-Exclusive PS5 Game'}
+                      ? 'GTA 6 (Single Player)'
+                      : 'Standard PS5 Gaming'}
                   </span>
                 </div>
 
@@ -1050,7 +1119,7 @@ export const BookingWizard = ({ initialDevice, initialGame, onBookingComplete, o
                 <div>
                   <span className="text-slate-500 dark:text-slate-400 block text-[11px]">Unit Rate</span>
                   <span className="font-bold text-slate-900 dark:text-white mt-0.5 block font-mono">
-                    ₹{selectedDevice?.deviceType === 'POOL' ? poolRate : pricingCategory === 'EXCLUSIVE' ? ps5ExclusiveRate : ps5NonExclusiveRate} / hr / p
+                    ₹{fallbackUnitRate} / hr{pricingCategory === 'EXCLUSIVE' ? '' : ' / p'}
                   </span>
                 </div>
               </div>
@@ -1059,7 +1128,8 @@ export const BookingWizard = ({ initialDevice, initialGame, onBookingComplete, o
               <div className="pt-3 border-t border-slate-200 dark:border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="text-xs text-slate-500 dark:text-slate-400 space-y-1">
                   <span>
-                    Formula: {numberOfPlayers} Player{numberOfPlayers > 1 ? 's' : ''} × ₹{selectedDevice?.deviceType === 'POOL' ? poolRate : pricingCategory === 'EXCLUSIVE' ? ps5ExclusiveRate : ps5NonExclusiveRate} × {duration} hr{duration > 1 ? 's' : ''}
+                    Formula: {pricingCategory === 'EXCLUSIVE' ? 1 : numberOfPlayers} Player{(pricingCategory === 'EXCLUSIVE' ? 1 : numberOfPlayers) > 1 ? 's' : ''} × ₹{fallbackUnitRate} × {duration} hr{duration > 1 ? 's' : ''}
+                    {isCombinedBooking && pricingQuote?.combinedBreakdown ? ` (₹${pricingQuote.combinedBreakdown.station1RateRupees} + ₹${pricingQuote.combinedBreakdown.station2RateRupees})` : ''}
                   </span>
                   {pricingQuote?.membershipBenefit?.applied && (
                     <span className="block text-emerald-600 dark:text-emerald-400 font-semibold">
