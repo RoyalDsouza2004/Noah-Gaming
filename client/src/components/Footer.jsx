@@ -33,9 +33,14 @@ export const Footer = () => {
               <span className="flex items-center gap-1.5">
                 <Clock className="w-3.5 h-3.5 text-[#851B2B] dark:text-[#D7FF00]" /> Open Daily (IST Schedule)
               </span>
-              <span className="flex items-center gap-1.5">
-                <MapPin className="w-3.5 h-3.5 text-[#851B2B] dark:text-[#F5B942]" /> Bajagoli, Karkala
-              </span>
+              <a
+                href={BUSINESS_INFO.mapsUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-1.5 hover:text-[#851B2B] dark:hover:text-[#D7FF00] transition-colors"
+              >
+                <MapPin className="w-3.5 h-3.5 text-[#851B2B] dark:text-[#F5B942] shrink-0" /> {BUSINESS_INFO.locationShort}
+              </a>
             </div>
           </div>
 

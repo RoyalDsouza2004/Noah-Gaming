@@ -5,7 +5,9 @@
 export const BUSINESS_INFO = {
   brandName: 'NOAH GAMING',
   email: 'support@noahclubs.in',
-  locationShort: 'Bajagoli, Karkala',
+  building: 'Shree Girija, 2nd Floor',
+  locationShort: 'Shree Girija, 2nd Floor, Bajagoli, Karkala',
+  mapsUrl: 'https://maps.app.goo.gl/dbabxDveNV1eB7LG6',
   phones: [
     {
       label: 'Booking & Support',

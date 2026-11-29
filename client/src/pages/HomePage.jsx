@@ -135,13 +135,13 @@ export const HomePage = ({
       {/* ========================================================================= */}
       {/* 1. HERO SECTION WITH PROMINENT GAMING POSTER & READABLE CONTENT           */}
       {/* ========================================================================= */}
-      <section className="relative z-10 overflow-hidden rounded-none border-0 shadow-none lg:rounded-[2.5rem] lg:border lg:border-slate-200 lg:dark:border-[#851B2B]/40 bg-transparent lg:bg-gradient-to-br lg:from-white lg:via-rose-50/60 lg:to-slate-50 lg:dark:from-[#171014] lg:dark:via-[#260D17] lg:dark:to-[#171014] lg:shadow-xl lg:dark:shadow-2xl min-h-[calc(100dvh-4rem-5.5rem-env(safe-area-inset-bottom))] md:min-h-0 flex flex-col justify-center">
+      <section className="relative z-10 overflow-hidden rounded-none border-0 shadow-none lg:rounded-[2.5rem] lg:border lg:border-slate-200 lg:dark:border-[#851B2B]/40 bg-transparent lg:bg-gradient-to-br lg:from-white lg:via-rose-50/60 lg:to-slate-50 lg:dark:from-[#171014] lg:dark:via-[#260D17] lg:dark:to-[#171014] lg:shadow-xl lg:dark:shadow-2xl min-h-[calc(100dvh-4rem-5.5rem-env(safe-area-inset-bottom))] md:min-h-0 flex flex-col justify-start lg:justify-center">
         <div className="hidden lg:block absolute inset-0 dark:bg-[radial-gradient(circle_at_75%_40%,rgba(133,27,43,0.28),transparent_65%)] pointer-events-none" />
 
-        <div className="relative z-10 w-full max-w-7xl mx-auto px-4 sm:px-8 lg:px-12 py-6 sm:py-14 lg:py-20">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-12 items-center">
+        <div className="relative z-10 w-full max-w-7xl mx-auto px-4 sm:px-8 lg:px-12 pt-3 pb-4 sm:py-12 lg:py-20">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-12 items-center">
             {/* Left Column: High-Contrast Copy & Actions */}
-            <div className="lg:col-span-7 text-center lg:text-left space-y-4 sm:space-y-5">
+            <div className="lg:col-span-7 text-center lg:text-left space-y-3 sm:space-y-5">
               {/* Status Badge */}
               <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-[11px] sm:text-xs font-mono font-bold uppercase tracking-widest bg-rose-50/95 border border-rose-200 text-[#851B2B] dark:bg-[#851B2B]/50 dark:border-[#851B2B] dark:text-[#FFF4E8] shadow-sm">
                 <span className="w-2 h-2 rounded-full bg-[#851B2B] dark:bg-[#D7FF00] animate-pulse" />
@@ -475,12 +475,13 @@ export const HomePage = ({
                 Lounge Location
               </h3>
               <p className="text-xs sm:text-sm text-slate-600 dark:text-[#C7A5A8] leading-relaxed">
-                NOAH GAMING & Esports Lounge<br />
+                NOAH GAMING &amp; Esports Lounge<br />
+                {BUSINESS_INFO.building}<br />
                 Bajagoli, Karkala Taluk<br />
                 Udupi District, Karnataka – 574122
               </p>
               <a
-                href="https://maps.google.com/?q=Bajagoli+Karkala"
+                href={BUSINESS_INFO.mapsUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1.5 text-xs font-bold text-[#851B2B] dark:text-[#D7FF00] hover:underline pt-1"
