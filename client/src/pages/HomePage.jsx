@@ -95,8 +95,22 @@ export const HomePage = ({
       {/* ========================================================================= */}
       {/* 1. HERO SECTION WITH PROMINENT GAMING POSTER & READABLE CONTENT           */}
       {/* ========================================================================= */}
-      <section className="relative overflow-hidden rounded-3xl sm:rounded-[2.5rem] border border-slate-200 dark:border-[#851B2B]/40 bg-gradient-to-br from-white via-rose-50/60 to-slate-50 dark:from-[#171014] dark:via-[#260D17] dark:to-[#171014] shadow-xl dark:shadow-2xl">
-        <div className="absolute inset-0 dark:bg-[radial-gradient(circle_at_75%_40%,rgba(133,27,43,0.28),transparent_65%)] pointer-events-none" />
+      <section className="relative overflow-hidden rounded-3xl sm:rounded-[2.5rem] border border-slate-200 dark:border-[#851B2B]/40 bg-white dark:bg-[#171014] lg:bg-gradient-to-br lg:from-white lg:via-rose-50/60 lg:to-slate-50 lg:dark:from-[#171014] lg:dark:via-[#260D17] lg:dark:to-[#171014] shadow-xl dark:shadow-2xl">
+        {/* Mobile-Only Background Poster (Half-Transparent with Theme-Safe Readability Scrim) */}
+        <div className="lg:hidden absolute inset-0 pointer-events-none">
+          <img
+            src={heroPoster}
+            alt=""
+            aria-hidden="true"
+            loading="eager"
+            fetchPriority="high"
+            decoding="async"
+            className="w-full h-full object-cover object-center opacity-45 dark:opacity-45"
+          />
+          <div className="absolute inset-0 bg-gradient-to-b from-white/60 via-white/50 to-white/75 dark:from-[#171014]/60 dark:via-[#171014]/45 dark:to-[#171014]/75" />
+        </div>
+
+        <div className="hidden lg:block absolute inset-0 dark:bg-[radial-gradient(circle_at_75%_40%,rgba(133,27,43,0.28),transparent_65%)] pointer-events-none" />
 
         <div className="relative z-10 max-w-7xl mx-auto px-5 sm:px-8 lg:px-12 py-10 sm:py-16 lg:py-20">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
@@ -164,8 +178,8 @@ export const HomePage = ({
               </div>
             </div>
 
-            {/* Right Column: Sharp, Unobstructed Official NOAH GAMING Poster */}
-            <div className="lg:col-span-5 flex justify-center">
+            {/* Right Column (Desktop): Sharp, Unobstructed Official NOAH GAMING Poster */}
+            <div className="hidden lg:flex lg:col-span-5 justify-center">
               <div className="relative w-full max-w-[340px] sm:max-w-[380px] lg:max-w-none aspect-[3/4] rounded-2xl sm:rounded-3xl overflow-hidden border-2 border-[#851B2B]/30 dark:border-[#851B2B]/60 shadow-2xl shadow-[#851B2B]/20 bg-[#7A121C]">
                 <img
                   src={heroPoster}
