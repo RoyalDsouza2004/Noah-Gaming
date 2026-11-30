@@ -685,6 +685,12 @@ export async function createBookingAtomic({
     throw err;
   }
 
+  if (combinedRequested && players < 2) {
+    const err = new Error('Combined Both PS5 booking requires a minimum of 2 players total.');
+    err.status = 400;
+    throw err;
+  }
+
   const maxAllowedPlayers = combinedRequested ? 8 : device.capacity;
   if (players > maxAllowedPlayers) {
     const err = new Error(

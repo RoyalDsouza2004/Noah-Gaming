@@ -300,6 +300,11 @@ export const BookingWizard = ({ initialDevice, initialGame, onBookingComplete, o
     setBookingType('PRIVATE');
     if (category === 'EXCLUSIVE') {
       setNumberOfPlayers(1);
+    } else if (combined) {
+      setNumberOfPlayers((prev) => (prev < 2 ? 2 : prev > 8 ? 8 : prev));
+    } else {
+      const cap = device?.capacity || 4;
+      setNumberOfPlayers((prev) => (prev > cap ? cap : prev < 1 ? 1 : prev));
     }
     setNavigatingKey(combined ? 'BOTH_PS5' : `${device._id}_${category}`);
     setError('');
@@ -929,10 +934,11 @@ export const BookingWizard = ({ initialDevice, initialGame, onBookingComplete, o
                 </div>
               </div>
 
-              {/* 3. Number of Players (Locked to 1P for GTA 6; 1-8P for Both PS5; 1-4P for single station) */}
+              {/* 3. Number of Players (Locked to 1P for GTA 6; 2-8P total for Both PS5; 1-4P for single station) */}
               <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800 space-y-2">
                 <label className="text-[11px] font-bold font-heading uppercase tracking-wider text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
-                  <Users className="w-3.5 h-3.5 text-[#851B2B] dark:text-[#D7FF00]" /> 3. Players
+                  <Users className="w-3.5 h-3.5 text-[#851B2B] dark:text-[#D7FF00]" />{' '}
+                  {isCombinedBooking ? '3. Total Players (2–8)' : '3. Players'}
                 </label>
                 {pricingCategory === 'EXCLUSIVE' ? (
                   <div className="py-2 px-3 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-700 dark:text-[#F5B942] text-xs font-bold font-heading flex items-center justify-between">
@@ -941,7 +947,7 @@ export const BookingWizard = ({ initialDevice, initialGame, onBookingComplete, o
                   </div>
                 ) : (
                   <div className="grid grid-cols-4 gap-1">
-                    {Array.from({ length: maxStationPlayers }, (_, idx) => idx + 1).map((num) => (
+                    {(isCombinedBooking ? [2, 3, 4, 5, 6, 7, 8] : Array.from({ length: maxStationPlayers }, (_, idx) => idx + 1)).map((num) => (
                       <button
                         key={num}
                         type="button"
