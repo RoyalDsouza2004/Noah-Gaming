@@ -135,13 +135,13 @@ export const HomePage = ({
       {/* ========================================================================= */}
       {/* 1. HERO SECTION WITH PROMINENT GAMING POSTER & READABLE CONTENT           */}
       {/* ========================================================================= */}
-      <section className="relative z-10 overflow-hidden rounded-none border-0 shadow-none lg:rounded-[2.5rem] lg:border lg:border-slate-200 lg:dark:border-[#851B2B]/40 bg-transparent lg:bg-gradient-to-br lg:from-white lg:via-rose-50/60 lg:to-slate-50 lg:dark:from-[#171014] lg:dark:via-[#260D17] lg:dark:to-[#171014] lg:shadow-xl lg:dark:shadow-2xl min-h-[calc(100dvh-4rem-5.5rem-env(safe-area-inset-bottom))] md:min-h-0 flex flex-col justify-start lg:justify-center">
+      <section className="relative z-10 overflow-hidden rounded-none border-0 shadow-none lg:rounded-[2.5rem] lg:border lg:border-slate-200 lg:dark:border-[#851B2B]/40 bg-transparent lg:bg-gradient-to-br lg:from-white lg:via-rose-50/60 lg:to-slate-50 lg:dark:from-[#171014] lg:dark:via-[#260D17] lg:dark:to-[#171014] lg:shadow-xl lg:dark:shadow-2xl min-h-[calc(100dvh-4rem-5.5rem-env(safe-area-inset-bottom))] md:min-h-0 flex flex-col justify-center">
         <div className="hidden lg:block absolute inset-0 dark:bg-[radial-gradient(circle_at_75%_40%,rgba(133,27,43,0.28),transparent_65%)] pointer-events-none" />
 
-        <div className="relative z-10 w-full max-w-7xl mx-auto px-4 sm:px-8 lg:px-12 pt-8 pb-6 sm:py-12 lg:py-20">
+        <div className="relative z-10 w-full max-w-7xl mx-auto px-4 sm:px-8 lg:px-12 py-6 sm:py-12 lg:py-20">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-12 items-center">
             {/* Left Column: High-Contrast Copy & Actions */}
-            <div className="lg:col-span-7 text-center lg:text-left space-y-3 sm:space-y-5">
+            <div className="lg:col-span-7 text-center lg:text-left space-y-6 sm:space-y-5">
               {/* Status Badge */}
               <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-[11px] sm:text-xs font-mono font-bold uppercase tracking-widest bg-rose-50/95 border border-rose-200 text-[#851B2B] dark:bg-[#851B2B]/50 dark:border-[#851B2B] dark:text-[#FFF4E8] shadow-sm">
                 <span className="w-2 h-2 rounded-full bg-[#851B2B] dark:bg-[#D7FF00] animate-pulse" />
@@ -153,7 +153,7 @@ export const HomePage = ({
                 <span className="block text-[2.5rem] sm:text-6xl xl:text-7xl tracking-[0.08em] leading-[0.95]">
                   BAJAGOLI
                 </span>
-                <span className="block mt-1.5 sm:mt-2 text-sm sm:text-xl xl:text-2xl font-extrabold tracking-[0.26em] sm:tracking-[0.34em] text-[#851B2B] dark:text-[#F5B942]">
+                <span className="block mt-2.5 sm:mt-2 text-sm sm:text-xl xl:text-2xl font-extrabold tracking-[0.26em] sm:tracking-[0.34em] text-[#851B2B] dark:text-[#F5B942]">
                   ESPORTS LOUNGE
                 </span>
               </h1>
@@ -168,7 +168,7 @@ export const HomePage = ({
               </p>
 
               {/* Primary Action Buttons */}
-              <div className="flex flex-col sm:flex-row items-center lg:justify-start justify-center gap-2.5 sm:gap-3.5 pt-1">
+              <div className="flex flex-col sm:flex-row items-center lg:justify-start justify-center gap-3.5 pt-2">
                 <button
                   onClick={() => onOpenBooking && onOpenBooking(null)}
                   className="w-full sm:w-auto px-7 py-3.5 sm:px-8 sm:py-4 rounded-xl bg-gradient-to-r from-[#851B2B] to-[#A51F35] hover:from-[#A51F35] hover:to-[#851B2B] text-white font-black font-heading text-xs sm:text-sm uppercase tracking-widest transition-all shadow-xl shadow-[#851B2B]/25 hover:scale-[1.03] active:scale-[0.98] flex items-center justify-center gap-2.5 border border-[#851B2B]/50"
@@ -191,7 +191,7 @@ export const HomePage = ({
               </div>
 
               {/* Key Amenities Banner */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3 pt-2 sm:pt-3 text-[11px] sm:text-xs">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 sm:pt-3 text-[11px] sm:text-xs">
                 <div className="p-2.5 sm:p-3 rounded-xl bg-white/95 dark:bg-[#171014]/90 border border-slate-200 dark:border-[#49202C] flex items-center justify-center lg:justify-start gap-1.5 sm:gap-2 shadow-sm">
                   <Zap className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#851B2B] dark:text-[#D7FF00] shrink-0" />
                   <span className="font-semibold text-slate-800 dark:text-[#FFF4E8] truncate">4K 120Hz HDR</span>
