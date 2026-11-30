@@ -103,11 +103,14 @@ export async function sendEmail({
   try {
     const resend = getResendClient();
 
-    // Prepare attachments if present (Resend expects { filename, content: Buffer })
-    const formattedAttachments = attachments.map((att) => ({
-      filename: att.filename,
-      content: att.content,
-    }));
+    // Prepare attachments if present (Resend expects { filename, content: Buffer, contentType })
+    const formattedAttachments = attachments
+      .filter((att) => att && att.content && Buffer.isBuffer(att.content) && att.content.length > 0)
+      .map((att) => ({
+        filename: att.filename,
+        content: att.content,
+        contentType: att.contentType || 'application/pdf',
+      }));
 
     const response = await resend.emails.send({
       from: fromAddress,
@@ -220,15 +223,61 @@ export async function sendWelcomeEmail({ user }) {
 }
 
 /**
- * 2. Booking Confirmation Email
+ * 2. Booking Confirmation Email (with genuine PDF Receipt Attachment)
  */
 export async function sendBookingConfirmationEmail({ booking, customer, device, game }) {
   if (!customer?.email || customer.email.startsWith('guest.')) {
-    // If customer has a dummy guest email, skip
     return;
   }
 
-  const template = templates.getBookingConfirmationEmail({ booking, customer, device, game });
+  // Ensure booking has populated device/devices/game for accurate PDF & email content
+  let fullBooking = booking;
+  if (booking && (!booking.device?.name || (booking.isCombinedBooking && !booking.devices?.[0]?.name))) {
+    try {
+      const BookingModel = (await import('../models/Booking.js')).default;
+      const loaded = await BookingModel.findById(booking._id)
+        .populate('device', 'name deviceCode deviceType')
+        .populate('devices', 'name deviceCode deviceType')
+        .populate('game', 'name isExclusive')
+        .populate('payments');
+      if (loaded) fullBooking = loaded;
+    } catch {
+      fullBooking = booking;
+    }
+  }
+
+  const attachments = [];
+  let hasAttachment = false;
+  try {
+    const primaryPayment =
+      Array.isArray(fullBooking?.payments) && fullBooking.payments.length > 0
+        ? fullBooking.payments.find((p) => p.paymentStatus === 'PAID' || p.paymentStatus === 'PARTIALLY_PAID') || null
+        : null;
+    const { receiptData } = generateReceipt({
+      payment: primaryPayment,
+      booking: fullBooking,
+      customer,
+    });
+    const pdfBuffer = await generatePdfReceipt(receiptData);
+    if (!pdfBuffer || !Buffer.isBuffer(pdfBuffer) || pdfBuffer.length < 100) {
+      throw new Error('Generated booking PDF buffer was empty');
+    }
+    attachments.push({
+      filename: `NOAH-Receipt-${fullBooking.bookingId}.pdf`,
+      content: pdfBuffer,
+      contentType: 'application/pdf',
+    });
+    hasAttachment = true;
+  } catch (pdfErr) {
+    console.error(`[Email Service] Booking PDF generation failed for ${booking?.bookingId}: ${pdfErr.message}`);
+  }
+
+  const template = templates.getBookingConfirmationEmail({
+    booking: fullBooking,
+    customer,
+    device: fullBooking?.device || device,
+    game: fullBooking?.game || game,
+  });
 
   return sendEmail({
     to: customer.email,
@@ -237,15 +286,17 @@ export async function sendBookingConfirmationEmail({ booking, customer, device, 
     text: template.text,
     emailType: 'BOOKING_CONFIRMATION',
     relatedId: {
-      bookingId: booking.bookingId,
+      bookingId: fullBooking.bookingId,
       userId: customer._id,
     },
-    eventKey: `BOOKING_CONFIRM_${booking.bookingId}`,
+    eventKey: `BOOKING_CONFIRM_${fullBooking.bookingId}`,
+    attachments,
     metadata: {
-      bookingDate: booking.bookingDate,
-      startTime: booking.startTime,
-      duration: booking.duration,
-      totalAmount: booking.totalAmount,
+      bookingDate: fullBooking.bookingDate,
+      startTime: fullBooking.startTime,
+      duration: fullBooking.duration,
+      totalAmount: fullBooking.totalAmount,
+      hasAttachment,
     },
   });
 }
@@ -288,19 +339,22 @@ export async function sendPaymentSuccessEmail({ payment, customer, booking = nul
 
   // Attempt to generate executive PDF receipt attachment
   try {
-    const receiptData = await generateReceipt({ payment, booking, customer });
+    const { receiptData } = generateReceipt({ payment, booking, customer });
     if (receiptData) {
       const pdfBuffer = await generatePdfReceipt(receiptData);
-      if (pdfBuffer && Buffer.isBuffer(pdfBuffer)) {
-        attachments.push({
-          filename: `NOAH_Receipt_${payment.receiptNumber || payment.paymentId}.pdf`,
-          content: pdfBuffer,
-        });
-        hasAttachment = true;
+      if (!pdfBuffer || !Buffer.isBuffer(pdfBuffer) || pdfBuffer.length < 100) {
+        throw new Error('Generated payment PDF buffer was empty');
       }
+      const refLabel = booking?.bookingId || payment.receiptNumber || payment.paymentId;
+      attachments.push({
+        filename: `NOAH-Receipt-${refLabel}.pdf`,
+        content: pdfBuffer,
+        contentType: 'application/pdf',
+      });
+      hasAttachment = true;
     }
   } catch (pdfErr) {
-    console.warn(`[Email Service] Could not generate PDF attachment: ${pdfErr.message}. Sending email without attachment.`);
+    console.error(`[Email Service] Could not generate PDF attachment: ${pdfErr.message}`);
   }
 
   const template = templates.getPaymentSuccessEmail({

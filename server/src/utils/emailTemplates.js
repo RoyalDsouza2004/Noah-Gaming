@@ -12,6 +12,7 @@
  */
 
 import { getFrontendUrl } from './url.js';
+import { format12HourTimeStr } from './timeSlots.js';
 
 export function wrapInNoahLayout({ title, previewText = '', contentHtml }) {
   return `<!DOCTYPE html>
@@ -214,17 +215,35 @@ export function getBookingConfirmationEmail({ booking, customer, device, game })
   const amountRupees = Math.round((booking.totalAmount || 0) / 100);
   const paidRupees = Math.round((booking.amountPaid || 0) / 100);
   const balanceRupees = Math.round((booking.balanceRemaining || 0) / 100);
+  const start12h = format12HourTimeStr(booking.startTime);
+  const end12h = booking.endTime ? format12HourTimeStr(booking.endTime) : '';
+  const timeRangeDisplay = end12h ? `${start12h} – ${end12h}` : start12h;
+  const stationDisplay =
+    booking.isCombinedBooking || (Array.isArray(booking.devices) && booking.devices.length > 1)
+      ? `Both PS5 (${booking.devices.map((d) => d?.name).filter(Boolean).join(' + ') || 'PS5 Station 1 + PS5 Station 2'})`
+      : `${device?.name || 'Assigned Station'}${device?.deviceCode ? ` (${device.deviceCode})` : ''}`;
+  const gameDisplay =
+    game?.name ||
+    (booking.gameClassification === 'EXCLUSIVE' ? 'GTA 6 (Single Player Exclusive)' : 'Standard PS5 Gaming');
+  const payStatusLabel =
+    booking.paymentStatus === 'PAID'
+      ? 'PAID'
+      : booking.paymentStatus === 'PARTIALLY_PAID'
+      ? 'PARTIALLY PAID'
+      : amountRupees === 0
+      ? 'PAID (MEMBERSHIP)'
+      : 'UNPAID (Pay at Venue / Counter)';
 
   const content = `
     <h2 style="color: #FFF4E8; margin-top: 0; font-size: 20px;">Booking Confirmed! 🎮</h2>
     <p style="color: #C7A5A8; font-size: 14px;">
-      Hi ${customer?.name || 'Gamer'}, your gaming reservation at NOAH GAMING is confirmed.
+      Hi ${customer?.name || 'Gamer'}, your reservation at <strong>BAJAGOLI ESPORTS LOUNGE (NOAH GAMING)</strong> is confirmed.
     </p>
 
     <div class="highlight-card">
       <div style="font-size: 11px; color: #D7FF00; text-transform: uppercase; letter-spacing: 1px; font-weight: 700;">Reservation Pass</div>
       <div style="font-size: 22px; font-weight: 900; color: #FFF4E8; font-family: monospace; margin: 4px 0;">${booking.bookingId}</div>
-      <div style="font-size: 12px; color: #C7A5A8;">Present this Booking ID at the front desk upon arrival.</div>
+      <div style="font-size: 12px; color: #C7A5A8;">Present this Booking ID at Shree Girija, 2nd Floor, Bajagoli upon arrival.</div>
     </div>
 
     <div class="info-box">
@@ -235,15 +254,15 @@ export function getBookingConfirmationEmail({ booking, customer, device, game })
         </tr>
         <tr>
           <td class="label">Time Slot:</td>
-          <td class="value">${booking.startTime} (${booking.duration} hr${booking.duration > 1 ? 's' : ''})</td>
+          <td class="value">${timeRangeDisplay} (${booking.duration} hr${booking.duration > 1 ? 's' : ''})</td>
         </tr>
         <tr>
           <td class="label">Console / Station:</td>
-          <td class="value">${device?.name || 'Assigned Station'} (${device?.deviceCode || ''})</td>
+          <td class="value">${stationDisplay}</td>
         </tr>
         <tr>
-          <td class="label">Game / Title:</td>
-          <td class="value">${game?.name || 'Open Library'}</td>
+          <td class="label">Experience:</td>
+          <td class="value">${gameDisplay}</td>
         </tr>
         <tr>
           <td class="label">Players:</td>
@@ -257,6 +276,10 @@ export function getBookingConfirmationEmail({ booking, customer, device, game })
           <td class="label">Amount Paid:</td>
           <td class="value" style="color: #D7FF00;">₹${paidRupees}</td>
         </tr>
+        <tr>
+          <td class="label">Payment Status:</td>
+          <td class="value">${payStatusLabel}</td>
+        </tr>
         ${balanceRupees > 0 ? `
         <tr>
           <td class="label" style="color: #F06A76;">Due at Counter:</td>
@@ -266,19 +289,20 @@ export function getBookingConfirmationEmail({ booking, customer, device, game })
     </div>
 
     <p style="font-size: 12px; color: #C7A5A8; line-height: 1.5;">
+      &bull; Your official PDF receipt is attached to this email.<br/>
       &bull; Please arrive 10 minutes prior to your slot time.<br/>
-      &bull; Sessions will automatically begin at the scheduled start time.
+      &bull; Contact Front Desk: +91 9353922505 | +91 9480357728
     </p>
   `;
 
   return {
-    subject: `Booking Confirmed: ${booking.bookingId} on ${booking.bookingDate} at NOAH GAMING`,
+    subject: `Booking Confirmed: ${booking.bookingId} on ${booking.bookingDate} at BAJAGOLI ESPORTS LOUNGE`,
     html: wrapInNoahLayout({
-      title: 'Booking Confirmed - NOAH GAMING',
-      previewText: `Your reservation ${booking.bookingId} for ${booking.bookingDate} @ ${booking.startTime} is confirmed.`,
+      title: 'Booking Confirmed - BAJAGOLI ESPORTS LOUNGE',
+      previewText: `Your reservation ${booking.bookingId} for ${booking.bookingDate} @ ${start12h} is confirmed.`,
       contentHtml: content,
     }),
-    text: `Booking Confirmed: ${booking.bookingId}\nDate: ${booking.bookingDate} @ ${booking.startTime}\nDevice: ${device?.name || 'Station'}\nTotal: ₹${amountRupees}\nPaid: ₹${paidRupees}`,
+    text: `Booking Confirmed: ${booking.bookingId}\nVenue: BAJAGOLI ESPORTS LOUNGE (Shree Girija, 2nd Floor, Bajagoli)\nDate: ${booking.bookingDate} @ ${timeRangeDisplay}\nStation: ${stationDisplay}\nPlayers: ${booking.numberOfPlayers || 1}\nTotal: ₹${amountRupees}\nPaid: ₹${paidRupees}\nStatus: ${payStatusLabel}`,
   };
 }
 

@@ -1614,7 +1614,7 @@ export const ReceptionistDashboard = ({ onClose, initialTab = 'live', onTabChang
                     onChange={(e) => setWalkInDuration(Number(e.target.value))}
                     className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-xs text-white focus:outline-none focus:border-[#851B2B]"
                   >
-                    {[1, 2, 3, 4, 5].map((d) => (
+                    {[1, 2, 3, 4].map((d) => (
                       <option key={d} value={d}>
                         {d} Hour{d > 1 ? 's' : ''}
                       </option>

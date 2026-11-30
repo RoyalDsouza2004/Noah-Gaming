@@ -987,8 +987,8 @@ export async function previewSessionExtension({
   }
 
   const parsedDuration = Number(extendedDurationHours);
-  if (!parsedDuration || parsedDuration <= 0) {
-    const err = new Error('Invalid extension duration. Must be greater than 0.');
+  if (!parsedDuration || parsedDuration <= 0 || parsedDuration > 4) {
+    const err = new Error('Extension duration must be between 0.5 and 4 hours.');
     err.status = 400;
     throw err;
   }
@@ -1190,8 +1190,8 @@ export async function extendSession({
   }
 
   const parsedDuration = Number(extendedDurationHours);
-  if (!parsedDuration || parsedDuration <= 0) {
-    const err = new Error('Invalid extension duration. Must be greater than 0.');
+  if (!parsedDuration || parsedDuration <= 0 || parsedDuration > 4) {
+    const err = new Error('Extension duration must be between 0.5 and 4 hours.');
     err.status = 400;
     throw err;
   }

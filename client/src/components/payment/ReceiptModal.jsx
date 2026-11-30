@@ -248,9 +248,9 @@ const generatePrintHtml = (receipt) => {
   <div class="receipt-container">
     <div class="header-bar">
       <div>
-        <div class="brand-title">NOAH GAMING</div>
-        <div class="brand-tagline">PLAY • CHILL • CONNECT</div>
-        <div class="brand-sub">Premium Esports, PS5 Lounges & Pool Tables</div>
+        <div class="brand-title">BAJAGOLI ESPORTS LOUNGE</div>
+        <div class="brand-tagline">NOAH GAMING • PLAY • CHILL • CONNECT</div>
+        <div class="brand-sub">Shree Girija, 2nd Floor, Bajagoli, Karkala • +91 9353922505 | +91 9480357728</div>
       </div>
       <div>
         <div style="text-align: right;">
@@ -355,15 +355,15 @@ const generatePrintHtml = (receipt) => {
     </div>
 
     <div class="footer">
-      NOAH GAMING ENTERTAINMENT LLP • Official Computer-Generated Tax Invoice • No signature required under IT Act<br>
-      Bengaluru, Karnataka, India • support@noahgaming.com
+      BAJAGOLI ESPORTS LOUNGE • NOAH GAMING • Official Computer-Generated Receipt<br>
+      Shree Girija, 2nd Floor, Bajagoli, Karkala, Udupi, Karnataka – 574122 • +91 9353922505 | +91 9480357728 • support@noahclubs.in
     </div>
   </div>
 </body>
 </html>`;
 };
 
-export const ReceiptModal = ({ paymentId, bookingId, onClose }) => {
+export const ReceiptModal = ({ paymentId, bookingId, booking = null, onClose }) => {
   const [loading, setLoading] = useState(true);
   const [receipt, setReceipt] = useState(null);
   const [error, setError] = useState('');
@@ -405,11 +405,67 @@ export const ReceiptModal = ({ paymentId, bookingId, onClose }) => {
               if (isMounted) {
                 setSelectedTxPaymentId(activePayId);
               }
-            } else {
-              throw new Error('No confirmed payment records found for this reservation.');
             }
-          } else {
-            throw new Error('No verified payment records found for this reservation.');
+          }
+          if (!activePayId && booking) {
+            // Unpaid Pay-at-Venue / Counter reservation receipt
+            const totalRupees = Math.round((booking.totalAmount || 0) / 100);
+            const paidRupees = Math.round((booking.amountPaid || 0) / 100);
+            const balanceRupees = Math.max(0, totalRupees - paidRupees);
+            const devName =
+              booking.isCombinedBooking || booking.devices?.length > 1
+                ? `Both PS5 (${(booking.devices || []).map((d) => d?.name).filter(Boolean).join(' + ') || 'PS5 Station 1 + PS5 Station 2'})`
+                : (booking.device?.name || 'Gaming Station');
+            const gameLabel =
+              booking.game?.name ||
+              (booking.gameClassification === 'EXCLUSIVE'
+                ? 'GTA 6 (Single Player Exclusive)'
+                : booking.device?.deviceType === 'POOL'
+                ? '8-Ball Pool'
+                : 'Standard PS5 Gaming');
+            const to12h = (t) => {
+              if (!t || !t.includes(':')) return t || 'N/A';
+              const [hh, mm] = t.split(':').map(Number);
+              const ap = hh >= 12 ? 'PM' : 'AM';
+              return `${hh % 12 || 12}:${String(mm).padStart(2, '0')} ${ap}`;
+            };
+            const unpaidReceipt = {
+              receiptNumber: `REC-${booking.bookingId}`,
+              issuedAtIST: new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }),
+              isMembership: false,
+              customer: {
+                name: booking.customer?.name || 'Valued Gamer',
+                email: booking.customer?.email || 'N/A',
+                phone: booking.customer?.phone || 'N/A',
+              },
+              payment: {
+                paymentId: totalRupees === 0 ? 'MEMBERSHIP_COVERED' : 'DUE_AT_COUNTER',
+                status: totalRupees === 0 ? 'PAID' : (booking.paymentStatus || 'UNPAID'),
+                method: totalRupees === 0 ? 'Membership Covered' : 'Pay at Venue / Counter',
+                gateway: 'VENUE_COUNTER',
+                processedBy: 'Front Desk Counter (Due on Arrival)',
+                transactionReference: booking.bookingId,
+              },
+              session: {
+                bookingId: booking.bookingId,
+                deviceName: devName,
+                gameTitle: gameLabel,
+                bookingDate: booking.bookingDate,
+                timeSlot: `${to12h(booking.startTime)} - ${to12h(booking.endTime)}`,
+                durationHours: booking.duration || 1,
+                numberOfPlayers: booking.numberOfPlayers || 1,
+                bookingType: booking.bookingType || 'PRIVATE',
+              },
+              financials: {
+                totalBookingAmountRupees: totalRupees,
+                amountPaidInThisTxRupees: paidRupees,
+                totalAmountPaidRupees: paidRupees,
+                balanceRemainingRupees: balanceRupees,
+              },
+            };
+            if (isMounted) setReceipt(unpaidReceipt);
+          } else if (!activePayId) {
+            throw new Error('No confirmed payment records found for this reservation.');
           }
         }
 
@@ -530,7 +586,10 @@ export const ReceiptModal = ({ paymentId, bookingId, onClose }) => {
 
   const handleDownloadPdf = async () => {
     const idToDownload = receipt?.payment?.paymentId || selectedTxPaymentId || paymentId;
-    if (!idToDownload) return;
+    if (!idToDownload || idToDownload === 'DUE_AT_COUNTER' || idToDownload === 'MEMBERSHIP_COVERED') {
+      handlePrint();
+      return;
+    }
     setDownloadingPdf(true);
     try {
       const res = await paymentApi.downloadReceiptPdf(idToDownload);

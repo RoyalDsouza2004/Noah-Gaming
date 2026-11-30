@@ -179,8 +179,13 @@ export const BookingWizard = ({ initialDevice, initialGame, onBookingComplete, o
       ? getPs5DeviceRate(ps5Devices[0]) + getPs5DeviceRate(ps5Devices[1])
       : ps5NonExclusiveRate * 2;
 
-  // Max selectable players for current station
-  const maxStationPlayers = pricingCategory === 'EXCLUSIVE' ? 1 : (selectedDevice?.capacity || 4);
+  // Max selectable players for current station (1 for GTA 6, 8 for Both PS5, device capacity otherwise)
+  const maxStationPlayers =
+    pricingCategory === 'EXCLUSIVE'
+      ? 1
+      : isCombinedBooking
+      ? 8
+      : (selectedDevice?.capacity || 4);
 
   // Fetch real-time availability slots
   const fetchAvailability = useCallback(async () => {
@@ -901,13 +906,13 @@ export const BookingWizard = ({ initialDevice, initialGame, onBookingComplete, o
                 />
               </div>
 
-              {/* 2. Duration */}
+              {/* 2. Duration (1 to 4 hours max) */}
               <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800 space-y-2">
                 <label className="text-[11px] font-bold font-heading uppercase tracking-wider text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
                   <Clock className="w-3.5 h-3.5 text-[#851B2B] dark:text-[#D7FF00]" /> 2. Duration
                 </label>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {[1, 2, 3].map((hr) => (
+                <div className="grid grid-cols-4 gap-1.5">
+                  {[1, 2, 3, 4].map((hr) => (
                     <button
                       key={hr}
                       type="button"
@@ -924,7 +929,7 @@ export const BookingWizard = ({ initialDevice, initialGame, onBookingComplete, o
                 </div>
               </div>
 
-              {/* 3. Number of Players (Locked to 1P for GTA 6; no shared sessions) */}
+              {/* 3. Number of Players (Locked to 1P for GTA 6; 1-8P for Both PS5; 1-4P for single station) */}
               <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800 space-y-2">
                 <label className="text-[11px] font-bold font-heading uppercase tracking-wider text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
                   <Users className="w-3.5 h-3.5 text-[#851B2B] dark:text-[#D7FF00]" /> 3. Players
@@ -936,7 +941,7 @@ export const BookingWizard = ({ initialDevice, initialGame, onBookingComplete, o
                   </div>
                 ) : (
                   <div className="grid grid-cols-4 gap-1">
-                    {[1, 2, 3, 4].slice(0, maxStationPlayers).map((num) => (
+                    {Array.from({ length: maxStationPlayers }, (_, idx) => idx + 1).map((num) => (
                       <button
                         key={num}
                         type="button"
@@ -1355,10 +1360,15 @@ export const BookingWizard = ({ initialDevice, initialGame, onBookingComplete, o
               <div className="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-slate-800">
                 <span className="text-slate-500 dark:text-slate-400">Station & Title:</span>
                 <span className="font-bold text-slate-900 dark:text-white">
-                  {confirmedBooking.device?.name || selectedDevice?.name} •{' '}
+                  {confirmedBooking.isCombinedBooking || confirmedBooking.devices?.length > 1
+                    ? `Both PS5 (${(confirmedBooking.devices || []).map((d) => d.name).join(' + ')})`
+                    : (confirmedBooking.device?.name || selectedDevice?.name)}{' '}
+                  •{' '}
                   {(confirmedBooking.device?.deviceType || selectedDevice?.deviceType) === 'POOL'
                     ? 'Tournament 8-Ball Pool'
-                    : 'Title Selected at Venue'}
+                    : confirmedBooking.gameClassification === 'EXCLUSIVE' || pricingCategory === 'EXCLUSIVE'
+                    ? 'GTA 6 (Single Player Exclusive)'
+                    : 'Standard PS5 Gaming'}
                 </span>
               </div>
 

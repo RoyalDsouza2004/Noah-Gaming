@@ -1,4 +1,4 @@
-import { formatISTDate, formatISTTime } from './timeSlots.js';
+import { formatISTDate, formatISTTime, format12HourTimeStr } from './timeSlots.js';
 
 /**
  * Format Date to full IST string (e.g. "15 Nov 2026, 08:30:15 pm IST")
@@ -34,73 +34,85 @@ function formatISTDateTimeFull(date) {
  * @returns {Object} { receiptData, html }
  */
 export function generateReceipt({
-  payment,
+  payment = null,
   booking = null,
   customer = null,
   session = null,
   financialsOverride = null,
 }) {
-  const loungeName = 'NOAH GAMING';
+  const loungeName = 'BAJAGOLI ESPORTS LOUNGE';
+  const brandName = 'NOAH GAMING';
   const loungeTagline = 'PLAY • CHILL • CONNECT';
-  const loungeAddress = 'Sector 18, Commercial Hub, Gaming District, India';
-  const contactPhone = '+91 98765 43210';
-  const contactEmail = 'support@noahgaming.com';
+  const loungeAddress = 'Shree Girija, 2nd Floor, Bajagoli, Karkala, Udupi, Karnataka – 574122';
+  const contactPhone = '+91 9353922505 | +91 9480357728';
+  const contactEmail = 'support@noahclubs.in';
 
+  const safePayment = payment || {};
   const receiptNumber =
-    payment.receiptNumber ||
-    `REC-${formatISTDate(payment.paidAt || payment.createdAt || new Date()).replace(/-/g, '')}-${Math.floor(
+    safePayment.receiptNumber ||
+    (booking?.bookingId ? `REC-${booking.bookingId}` : null) ||
+    `REC-${formatISTDate(safePayment.paidAt || safePayment.createdAt || new Date()).replace(/-/g, '')}-${Math.floor(
       10000 + Math.random() * 90000
     )}`;
 
   const isMembership =
     !booking &&
     Boolean(
-      payment.membershipPlan ||
-      payment.membershipSubscription ||
-      (payment.paymentPurpose && payment.paymentPurpose.startsWith('MEMBERSHIP'))
+      safePayment.membershipPlan ||
+      safePayment.membershipSubscription ||
+      (safePayment.paymentPurpose && safePayment.paymentPurpose.startsWith('MEMBERSHIP'))
     );
 
   // Financial calculations using integer paise
-  let totalBookingAmountPaise = payment.amount || 0;
-  let amountPaidInThisTxPaise = payment.amount || 0;
-  let cumulativePaidPaise = payment.amount || 0;
+  const discountPaise = booking?.membershipDiscount || 0;
+  let totalBookingAmountPaise = safePayment.amount || booking?.totalAmount || 0;
+  let baseAmountPaise = totalBookingAmountPaise + discountPaise;
+  let amountPaidInThisTxPaise = payment ? (safePayment.amount || 0) : (booking?.amountPaid || 0);
+  let cumulativePaidPaise = payment ? (safePayment.amount || 0) : (booking?.amountPaid || 0);
   let balanceRemainingPaise = 0;
 
   if (financialsOverride) {
-    totalBookingAmountPaise = financialsOverride.totalBookingAmountPaise ?? (booking?.totalAmount || payment.amount);
-    cumulativePaidPaise = financialsOverride.cumulativePaidPaise ?? payment.amount;
+    totalBookingAmountPaise = financialsOverride.totalBookingAmountPaise ?? (booking?.totalAmount ?? safePayment.amount ?? 0);
+    baseAmountPaise = totalBookingAmountPaise + discountPaise;
+    cumulativePaidPaise = financialsOverride.cumulativePaidPaise ?? amountPaidInThisTxPaise;
     balanceRemainingPaise = financialsOverride.balanceRemainingPaise ?? Math.max(0, totalBookingAmountPaise - cumulativePaidPaise);
   } else if (booking) {
-    totalBookingAmountPaise = booking.totalAmount || payment.amount;
-    cumulativePaidPaise = booking.amountPaid || payment.amount;
+    totalBookingAmountPaise = booking.totalAmount ?? safePayment.amount ?? 0;
+    baseAmountPaise = totalBookingAmountPaise + discountPaise;
+    cumulativePaidPaise = booking.amountPaid ?? (payment ? safePayment.amount : 0);
     balanceRemainingPaise = Math.max(0, totalBookingAmountPaise - cumulativePaidPaise);
   }
 
+  const baseAmountRupees = baseAmountPaise / 100;
+  const discountRupees = discountPaise / 100;
   const totalBookingAmountRupees = totalBookingAmountPaise / 100;
   const amountPaidInThisTxRupees = amountPaidInThisTxPaise / 100;
   const totalAmountPaidRupees = cumulativePaidPaise / 100;
   const balanceRemainingRupees = balanceRemainingPaise / 100;
   const advanceAmountRupees = (booking?.advanceAmount || 0) / 100;
 
-  const paymentDateIST = formatISTDateTimeFull(payment.paidAt || payment.createdAt);
+  const paymentDateIST = formatISTDateTimeFull(safePayment.paidAt || safePayment.createdAt || booking?.createdAt || new Date());
 
   // Determine Game Name
-  let gameTitle = 'General Lounge Gaming';
+  let gameTitle = 'Standard PS5 Gaming';
   if (booking?.game?.name) {
-    gameTitle = booking.game.name;
-    if (booking.game.isExclusive) {
-      gameTitle += ' (Exclusive)';
-    }
-  } else if (payment.paymentPurpose === 'GTA6_ADVANCE') {
-    gameTitle = 'Grand Theft Auto VI (Exclusive VIP Reservation)';
+    gameTitle = booking.game.isExclusive ? `${booking.game.name} (Single Player Exclusive)` : booking.game.name;
+  } else if (booking?.gameClassification === 'EXCLUSIVE' || safePayment.paymentPurpose === 'GTA6_ADVANCE') {
+    gameTitle = 'GTA 6 (Single Player Exclusive)';
+  } else if (booking?.device?.deviceType === 'POOL') {
+    gameTitle = '8-Ball Pool';
   } else if (isMembership) {
     gameTitle = 'All Lounge Titles Included';
   }
 
-  // Determine Device Name
+  // Determine Device Name (supports Both PS5 combined bookings)
   let deviceName = 'PS5 Station';
   let deviceType = 'PS5';
-  if (booking?.device?.name) {
+  if (booking?.isCombinedBooking || (Array.isArray(booking?.devices) && booking.devices.length > 1)) {
+    const devNames = (booking.devices || []).map((d) => d?.name).filter(Boolean);
+    deviceName = devNames.length >= 2 ? `Both PS5 (${devNames.join(' + ')})` : 'Both PS5 (Station 1 + Station 2)';
+    deviceType = 'BOTH_PS5';
+  } else if (booking?.device?.name) {
     deviceName = booking.device.name;
     deviceType = booking.device.deviceType || booking.device.deviceCode || 'PS5';
   } else if (isMembership) {
@@ -121,24 +133,43 @@ export function generateReceipt({
     ratePerUnitRupees = booking.pricePerPlayer / 100;
     rateScheme = `Per Player Rate (₹${ratePerUnitRupees}/hr)`;
   } else if (isMembership) {
-    rateScheme = payment.membershipPlan?.name || 'Club Membership Plan';
-    ratePerUnitRupees = (payment.membershipPlan?.price || payment.amount) / 100;
+    rateScheme = safePayment.membershipPlan?.name || 'Club Membership Plan';
+    ratePerUnitRupees = (safePayment.membershipPlan?.price || safePayment.amount || 0) / 100;
   }
 
-  // Processed By
-  let processedBy = 'System Gateway';
-  if (payment.collectedBy?.name) {
-    processedBy = `${payment.collectedBy.name} (${payment.collectedBy.role || 'Staff'})`;
-  } else if (payment.paymentGateway === 'RAZORPAY') {
-    processedBy = 'Razorpay Test Mode Gateway';
-  } else if (payment.paymentGateway === 'OFFLINE_CASH') {
+  // Processed By & Method Label (NO test/demo wording)
+  let processedBy = 'Front Desk Counter';
+  let paymentMethodLabel = 'Paid at Venue / Counter';
+  if (!payment || safePayment.paymentStatus === 'PENDING' || safePayment.paymentStatus === 'UNPAID') {
+    paymentMethodLabel = totalBookingAmountPaise === 0 ? 'Membership Covered (₹0)' : 'Pay at Venue / Counter';
+    processedBy = totalBookingAmountPaise === 0 ? 'Membership Entitlement' : 'Front Desk Counter (Due on Arrival)';
+  } else if (safePayment.paymentGateway === 'RAZORPAY') {
+    paymentMethodLabel = `Online (${safePayment.paymentMethod || 'Razorpay'})`;
+    processedBy = 'Online Payment Gateway';
+  } else if (safePayment.collectedBy?.name) {
+    processedBy = `${safePayment.collectedBy.name} (${safePayment.collectedBy.role || 'Front Desk'})`;
+    paymentMethodLabel = `Paid at Venue / Counter (${safePayment.paymentMethod || 'CASH'})`;
+  } else if (safePayment.paymentGateway === 'OFFLINE_CASH') {
     processedBy = 'Front Desk Cash Counter';
-  } else if (payment.paymentGateway === 'OFFLINE_COUNTER_UPI') {
-    processedBy = 'Front Desk QR Counter';
+    paymentMethodLabel = 'Paid at Venue / Counter (CASH)';
+  } else if (safePayment.paymentGateway === 'OFFLINE_COUNTER_UPI') {
+    processedBy = 'Front Desk UPI Counter';
+    paymentMethodLabel = 'Paid at Venue / Counter (UPI)';
+  } else if (safePayment.paymentGateway === 'OFFLINE_CARD') {
+    processedBy = 'Front Desk Card Terminal';
+    paymentMethodLabel = 'Paid at Venue / Counter (CARD)';
   }
+
+  const resolvedPaymentStatus = payment
+    ? (safePayment.paymentStatus || booking?.paymentStatus || 'PAID')
+    : (totalBookingAmountPaise === 0 ? 'PAID' : (booking?.paymentStatus || 'UNPAID'));
+
+  const start12h = booking?.startTime ? format12HourTimeStr(booking.startTime) : 'N/A';
+  const end12h = booking?.endTime ? format12HourTimeStr(booking.endTime) : 'N/A';
 
   // Structured JSON data object
   const receiptData = {
+    brandName,
     loungeName,
     loungeTagline,
     loungeAddress,
@@ -146,12 +177,12 @@ export function generateReceipt({
     contactEmail,
     receiptNumber,
     issuedAtIST: paymentDateIST,
-    paymentDate: payment.paidAt
-      ? payment.paidAt.toISOString()
-      : (payment.createdAt ? payment.createdAt.toISOString() : new Date().toISOString()),
-    paymentId: payment.paymentId,
-    transactionId: payment.gatewayPaymentId || payment.transactionReference || payment.paymentId,
-    bookingId: booking?.bookingId || (isMembership ? 'N/A' : 'N/A'),
+    paymentDate: safePayment.paidAt
+      ? new Date(safePayment.paidAt).toISOString()
+      : (safePayment.createdAt ? new Date(safePayment.createdAt).toISOString() : new Date().toISOString()),
+    paymentId: safePayment.paymentId || (booking ? `DUE-${booking.bookingId}` : 'N/A'),
+    transactionId: safePayment.gatewayPaymentId || safePayment.transactionReference || safePayment.paymentId || 'N/A',
+    bookingId: booking?.bookingId || 'N/A',
 
     customer: {
       id: customer?._id,
@@ -162,15 +193,16 @@ export function generateReceipt({
     },
 
     payment: {
-      paymentId: payment.paymentId,
+      paymentId: safePayment.paymentId || (totalBookingAmountPaise === 0 ? 'MEMBERSHIP_COVERED' : 'DUE_AT_COUNTER'),
       receiptNumber,
-      method: payment.paymentMethod || 'UPI',
-      gateway: payment.paymentGateway || 'RAZORPAY',
-      status: payment.paymentStatus || 'PAID',
-      purpose: payment.paymentPurpose || 'BOOKING_FULL',
-      gatewayPaymentId: payment.gatewayPaymentId || 'N/A',
-      gatewayOrderId: payment.gatewayOrderId || 'N/A',
-      transactionReference: payment.transactionReference || 'N/A',
+      method: paymentMethodLabel,
+      rawMethod: safePayment.paymentMethod || (payment ? 'CASH' : 'COUNTER'),
+      gateway: safePayment.paymentGateway || (payment ? 'OFFLINE_CASH' : 'VENUE_COUNTER'),
+      status: resolvedPaymentStatus,
+      purpose: safePayment.paymentPurpose || (booking ? 'BOOKING_FULL' : 'BOOKING_FULL'),
+      gatewayPaymentId: safePayment.gatewayPaymentId || 'N/A',
+      gatewayOrderId: safePayment.gatewayOrderId || 'N/A',
+      transactionReference: safePayment.transactionReference || safePayment.gatewayPaymentId || 'N/A',
       processedBy,
       paidAtIST: paymentDateIST,
     },
@@ -178,64 +210,63 @@ export function generateReceipt({
     isMembership,
 
     session: {
-      bookingId: booking?.bookingId || (isMembership ? 'N/A' : 'N/A'),
+      bookingId: booking?.bookingId || 'N/A',
       sessionId: session?._id ? session._id.toString() : 'N/A',
       deviceName,
       deviceType,
+      isCombinedBooking: Boolean(booking?.isCombinedBooking),
       gameTitle,
       bookingDate: booking?.bookingDate || 'N/A',
-      startTime: booking?.startTime || 'N/A',
-      endTime: booking?.endTime || 'N/A',
-      timeSlot: booking ? `${booking.startTime} - ${booking.endTime}` : (isMembership ? 'Valid Across Lounge Hours' : 'N/A'),
+      startTime: start12h,
+      endTime: end12h,
+      scheduledTime: booking ? `${booking.bookingDate} • ${start12h} - ${end12h}` : 'N/A',
+      timeSlot: booking ? `${start12h} - ${end12h}` : (isMembership ? 'Valid Across Lounge Hours' : 'N/A'),
       durationHours: booking?.duration || (isMembership ? 'N/A' : 1),
       numberOfPlayers: booking?.numberOfPlayers || (isMembership ? 'N/A' : 1),
-      bookingType: booking?.bookingType || (isMembership ? 'MEMBERSHIP' : 'SHARED'),
+      bookingType: booking?.bookingType || (isMembership ? 'MEMBERSHIP' : 'PRIVATE'),
       rateScheme,
       ratePerUnitRupees,
     },
 
     membership: isMembership ? {
-      planName: payment.membershipPlan?.name || 'Club Membership',
-      validityDuration: payment.membershipPlan?.validityDuration || 30,
-      validityUnit: payment.membershipPlan?.validityUnit || 'DAYS',
-      isUnlimited: Boolean(payment.membershipPlan?.isUnlimited),
-      priceRupees: (payment.membershipPlan?.price || payment.amount) / 100,
+      planName: safePayment.membershipPlan?.name || 'Club Membership',
+      validityDuration: safePayment.membershipPlan?.validityDuration || 30,
+      validityUnit: safePayment.membershipPlan?.validityUnit || 'DAYS',
+      isUnlimited: Boolean(safePayment.membershipPlan?.isUnlimited),
+      priceRupees: (safePayment.membershipPlan?.price || safePayment.amount || 0) / 100,
     } : null,
 
     financials: {
-      currency: payment.currency || 'INR',
-      // Primary Rupee metrics expected by ReceiptModal.jsx
+      currency: safePayment.currency || 'INR',
+      baseAmountRupees,
+      discountRupees,
       totalBookingAmountRupees,
       amountPaidInThisTxRupees,
       totalAmountPaidRupees,
       balanceRemainingRupees,
-      // Legacy metrics for backward compatibility
       totalBookingAmount: totalBookingAmountRupees,
       advanceAmount: advanceAmountRupees,
       amountPaidThisTransaction: amountPaidInThisTxRupees,
       remainingBalance: balanceRemainingRupees,
-      // Exact Integer Paise metrics
       totalBookingAmountPaise,
       amountPaidInThisTxPaise,
       cumulativePaidPaise,
       balanceRemainingPaise,
-      // Status
-      paymentMethod: payment.paymentMethod || 'UPI',
-      paymentGateway: payment.paymentGateway || 'RAZORPAY',
-      paymentStatus: payment.paymentStatus || 'PAID',
-      paymentPurpose: payment.paymentPurpose || 'BOOKING_FULL',
+      paymentMethod: paymentMethodLabel,
+      paymentGateway: safePayment.paymentGateway || 'VENUE_COUNTER',
+      paymentStatus: resolvedPaymentStatus,
+      paymentPurpose: safePayment.paymentPurpose || 'BOOKING_FULL',
     },
 
-    // Legacy bookingDetails object for any existing downstream consumers
     bookingDetails: {
       device: deviceName,
       deviceCode: deviceType,
       game: gameTitle,
       bookingDate: booking?.bookingDate || 'N/A',
-      timeSlot: booking ? `${booking.startTime} - ${booking.endTime}` : 'N/A',
+      timeSlot: booking ? `${start12h} - ${end12h}` : 'N/A',
       durationHours: booking?.duration || 1,
       numberOfPlayers: booking?.numberOfPlayers || 1,
-      bookingType: booking?.bookingType || 'SHARED',
+      bookingType: booking?.bookingType || 'PRIVATE',
     },
   };
 
@@ -476,7 +507,7 @@ export function generateReceipt({
       </div>
       <div>
         <div style="text-align: right;">
-          <span class="badge-status">${payment.paymentStatus || 'PAID'}</span>
+          <span class="badge-status">${resolvedPaymentStatus}</span>
         </div>
         <div class="receipt-no">${receiptNumber}</div>
         <div class="issue-time">${paymentDateIST}</div>
@@ -495,9 +526,9 @@ export function generateReceipt({
       </div>
       <div>
         <div class="field-label">Transaction Reference</div>
-        <div class="field-value-mono">${payment.paymentId}</div>
+        <div class="field-value-mono">${receiptData.payment.paymentId}</div>
         <div style="font-size: 11px; color: #C7A5A8; margin-top: 2px;">
-          Ref: ${payment.gatewayPaymentId || payment.transactionReference || 'N/A'}
+          Ref: ${receiptData.payment.transactionReference || 'N/A'}
         </div>
         <div style="font-size: 11px; color: #D7FF00; margin-top: 2px;">
           Processed: ${processedBy}
@@ -519,16 +550,16 @@ export function generateReceipt({
         <tbody>
           <tr>
             <td>
-              <strong style="color: #FFFFFF;">${isMembership ? (payment.membershipPlan?.name || 'Club Membership') : deviceName}</strong>
+              <strong style="color: #FFFFFF;">${isMembership ? (safePayment.membershipPlan?.name || 'Club Membership') : deviceName}</strong>
               <div style="font-size: 11px; color: #D7FF00; margin-top: 2px;">
                 ${isMembership ? 'Lounge-Wide Membership Benefit' : gameTitle}
               </div>
             </td>
             <td>
-              ${isMembership ? `${receiptData.membership?.validityDuration} ${receiptData.membership?.validityUnit}` : `${booking?.bookingDate || 'N/A'}<br><span style="font-size: 11px; color: #C7A5A8;">${booking ? `${booking.startTime} - ${booking.endTime} (${booking.duration}h)` : 'N/A'}</span>`}
+              ${isMembership ? `${receiptData.membership?.validityDuration} ${receiptData.membership?.validityUnit}` : `${booking?.bookingDate || 'N/A'}<br><span style="font-size: 11px; color: #C7A5A8;">${booking ? `${start12h} - ${end12h} (${booking.duration}h)` : 'N/A'}</span>`}
             </td>
             <td style="text-align: right;">
-              ${isMembership ? (receiptData.membership?.isUnlimited ? 'Unlimited Play' : 'Standard Member') : `${booking?.bookingType || 'SHARED'}<br><span style="font-size: 11px; color: #C7A5A8;">${booking?.numberOfPlayers || 1} Player(s)</span>`}
+              ${isMembership ? (receiptData.membership?.isUnlimited ? 'Unlimited Play' : 'Standard Member') : `${booking?.bookingType || 'PRIVATE'}<br><span style="font-size: 11px; color: #C7A5A8;">${booking?.numberOfPlayers || 1} Player(s)</span>`}
             </td>
           </tr>
         </tbody>
@@ -543,13 +574,13 @@ export function generateReceipt({
       </div>
 
       <div class="fin-row fin-highlight">
-        <span>Amount Paid in This Transaction (${payment.paymentPurpose}):</span>
+        <span>Amount Paid (${resolvedPaymentStatus}):</span>
         <span class="fin-paid-badge">₹${amountPaidInThisTxRupees.toFixed(2)}</span>
       </div>
 
       <div class="fin-row">
-        <span>Payment Method / Gateway:</span>
-        <span style="color: #FFFFFF;">${payment.paymentMethod} (${payment.paymentGateway})</span>
+        <span>Payment Method:</span>
+        <span style="color: #FFFFFF;">${paymentMethodLabel}</span>
       </div>
 
       <div class="fin-row">

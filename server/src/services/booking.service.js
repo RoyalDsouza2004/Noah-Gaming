@@ -610,6 +610,11 @@ export async function createBookingAtomic({
     err.status = 400;
     throw err;
   }
+  if (durationHours > 4) {
+    const err = new Error('Maximum booking duration is 4 hours per reservation.');
+    err.status = 400;
+    throw err;
+  }
 
   const startAt = parseISTDateTime(bookingDate, startTime);
   const durationMinutes = Math.round(durationHours * 60);
@@ -680,9 +685,12 @@ export async function createBookingAtomic({
     throw err;
   }
 
-  if (players > device.capacity) {
+  const maxAllowedPlayers = combinedRequested ? 8 : device.capacity;
+  if (players > maxAllowedPlayers) {
     const err = new Error(
-      `Player count (${players}) exceeds maximum device capacity of ${device.capacity} for '${device.name}'.`
+      combinedRequested
+        ? `Combined Both PS5 booking supports up to 8 players (requested ${players}).`
+        : `Player count (${players}) exceeds maximum device capacity of ${device.capacity} for '${device.name}'.`
     );
     err.status = 400;
     throw err;
