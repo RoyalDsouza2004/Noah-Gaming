@@ -9,6 +9,7 @@ import bcrypt from 'bcryptjs';
 import { formatISTDate } from '../utils/timeSlots.js';
 import * as notificationService from '../services/notification.service.js';
 import * as sessionService from '../services/session.service.js';
+import { getValidPaymentBookingFilter } from '../services/revenue.service.js';
 import { deleteCloudinaryAsset } from '../services/cloudinary.service.js';
 import { sendPasswordResetConfirmationEmail } from '../services/email.service.js';
 
@@ -426,6 +427,7 @@ export const getCustomerDashboard = async (req, res) => {
     const userId = req.user._id;
     const now = new Date();
     const todayIST = formatISTDate(now);
+    const validPaymentFilter = await getValidPaymentBookingFilter();
 
     const [user, totalSessions, upcomingBookings, recentBookings, payments, todayUsages, activeGamingSessions] =
       await Promise.all([
@@ -454,6 +456,7 @@ export const getCustomerDashboard = async (req, res) => {
         Payment.find({
           customer: userId,
           paymentStatus: { $in: ['PAID', 'PARTIALLY_PAID', 'PARTIALLY_REFUNDED'] },
+          ...validPaymentFilter,
         })
           .sort({ paidAt: -1, createdAt: -1 })
           .limit(5),
@@ -478,12 +481,13 @@ export const getCustomerDashboard = async (req, res) => {
       dailyRemainingMinutes = Math.max(0, dailyAllowanceMinutes - dailyUsedMinutes);
     }
 
-    // Calculate lifetime total spent (online + offline/counter, net of refunds)
+    // Calculate lifetime total spent (online + offline/counter, net of refunds, excluding deleted/cancelled refs)
     const spendAgg = await Payment.aggregate([
       {
         $match: {
           customer: userId,
           paymentStatus: { $in: ['PAID', 'PARTIALLY_PAID', 'PARTIALLY_REFUNDED'] },
+          ...validPaymentFilter,
         },
       },
       {

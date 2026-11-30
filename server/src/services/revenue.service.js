@@ -1,6 +1,7 @@
 import Payment from '../models/Payment.js';
 import Refund from '../models/Refund.js';
 import Booking from '../models/Booking.js';
+import MembershipSubscription from '../models/MembershipSubscription.js';
 import User from '../models/User.js';
 import { TIMEZONE } from '../config/constants.js';
 import { formatISTDate, parseISTDateTime } from '../utils/timeSlots.js';
@@ -129,11 +130,32 @@ export function getISTDateBoundaries(range = 'today', customStart = null, custom
  * Standalone/membership payments (booking == null) are always preserved.
  */
 export async function getValidPaymentBookingFilter() {
-  const validBookingIds = await Booking.distinct('_id', {
-    bookingStatus: { $nin: ['CANCELLED', 'REJECTED', 'EXPIRED'] },
-  });
+  const [validBookingIds, validSubIds] = await Promise.all([
+    Booking.distinct('_id', {
+      bookingStatus: { $nin: ['CANCELLED', 'REJECTED', 'EXPIRED'] },
+    }),
+    MembershipSubscription.distinct('_id'),
+  ]);
+  const MEMBERSHIP_PURPOSES = ['MEMBERSHIP_NEW', 'MEMBERSHIP_RENEWAL', 'MEMBERSHIP_UPGRADE'];
   return {
-    $or: [{ booking: null }, { booking: { $exists: false } }, { booking: { $in: validBookingIds } }],
+    $and: [
+      {
+        $or: [
+          { booking: null },
+          { booking: { $exists: false } },
+          { booking: { $in: validBookingIds } },
+        ],
+      },
+      validSubIds.length > 0
+        ? {
+            $or: [
+              { paymentPurpose: { $nin: MEMBERSHIP_PURPOSES } },
+              { membershipSubscription: { $in: validSubIds } },
+              { membershipSubscription: null },
+            ],
+          }
+        : { paymentPurpose: { $nin: MEMBERSHIP_PURPOSES } },
+    ],
   };
 }
 
