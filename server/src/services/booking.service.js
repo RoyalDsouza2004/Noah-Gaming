@@ -384,13 +384,14 @@ export async function getCombinedPS5DailyAvailability(dateStr, durationHours = 1
       }
     }
 
+    const combinedCap = (dev1.capacity || 4) + (dev2.capacity || 4);
     slotsWithAvailability.push({
       ...slot,
       status: bothAvailable ? 'AVAILABLE' : 'FULL',
       available: bothAvailable,
-      capacity: Math.min(dev1.capacity, dev2.capacity),
-      occupiedPlayers: bothAvailable ? 0 : Math.min(dev1.capacity, dev2.capacity),
-      remainingPlayers: bothAvailable ? Math.min(dev1.capacity, dev2.capacity) : 0,
+      capacity: combinedCap,
+      occupiedPlayers: bothAvailable ? 0 : combinedCap,
+      remainingPlayers: bothAvailable ? combinedCap : 0,
       canBookShared: false,
       canBookPrivate: bothAvailable,
       reason,
@@ -404,7 +405,7 @@ export async function getCombinedPS5DailyAvailability(dateStr, durationHours = 1
       name: `${dev1.name} & ${dev2.name}`,
       deviceCode: 'BOTH_PS5',
       deviceType: 'PS5',
-      capacity: Math.min(dev1.capacity, dev2.capacity),
+      capacity: (dev1.capacity || 4) + (dev2.capacity || 4),
       status: dev1.status === 'ACTIVE' && dev2.status === 'ACTIVE' ? 'ACTIVE' : 'MAINTENANCE',
     },
     devices: ps5Devices.map((d) => ({

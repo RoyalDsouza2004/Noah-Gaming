@@ -244,6 +244,9 @@ export const BookingWizard = ({ initialDevice, initialGame, onBookingComplete, o
     if (typeof slot.available === 'boolean' && !slot.available) {
       return false;
     }
+    if (isCombinedBooking) {
+      return Boolean(slot.canBookPrivate && numberOfPlayers >= 2 && numberOfPlayers <= 8);
+    }
     const remaining = slot.remainingPlayers || 0;
     return Boolean(slot.canBookPrivate && remaining >= numberOfPlayers);
   };
@@ -830,7 +833,7 @@ export const BookingWizard = ({ initialDevice, initialGame, onBookingComplete, o
                             name: `${ps5Devices[0].name} & ${ps5Devices[1].name}`,
                             deviceCode: 'BOTH_PS5',
                             deviceType: 'PS5',
-                            capacity: Math.min(ps5Devices[0].capacity || 4, ps5Devices[1].capacity || 4),
+                            capacity: (ps5Devices[0].capacity || 4) + (ps5Devices[1].capacity || 4),
                           },
                           'NON_EXCLUSIVE',
                           true
