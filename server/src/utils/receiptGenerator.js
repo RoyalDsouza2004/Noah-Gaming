@@ -162,7 +162,7 @@ export function generateReceipt({
 
   const resolvedPaymentStatus = payment
     ? (safePayment.paymentStatus || booking?.paymentStatus || 'PAID')
-    : (totalBookingAmountPaise === 0 ? 'PAID' : (booking?.paymentStatus || 'UNPAID'));
+    : (totalBookingAmountPaise === 0 ? 'PAID' : (cumulativePaidPaise > 0 ? 'PARTIALLY_PAID' : 'UNPAID'));
 
   const start12h = booking?.startTime ? format12HourTimeStr(booking.startTime) : 'N/A';
   const end12h = booking?.endTime ? format12HourTimeStr(booking.endTime) : 'N/A';
