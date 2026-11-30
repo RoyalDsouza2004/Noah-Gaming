@@ -291,7 +291,7 @@ export function getBookingConfirmationEmail({ booking, customer, device, game })
     <p style="font-size: 12px; color: #C7A5A8; line-height: 1.5;">
       &bull; Your official PDF receipt is attached to this email.<br/>
       &bull; Please arrive 10 minutes prior to your slot time.<br/>
-      &bull; Contact Front Desk: +91 9353922505 | +91 9480357728
+      &bull; Contact Front Desk: +91 8105328729 | +91 9353922505
     </p>
   `;
 

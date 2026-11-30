@@ -49,7 +49,7 @@ export async function generatePdfReceipt(receipt) {
       y += 12;
       doc.fontSize(7.5).font('Helvetica').fillColor('#4B5563').text('Shree Girija, 2nd Floor, Bajagoli, Karkala, Udupi, Karnataka – 574122', leftMargin, y);
       y += 11;
-      doc.fontSize(7.5).font('Helvetica').fillColor('#4B5563').text('Tel: +91 9353922505 | +91 9480357728  •  support@noahclubs.in', leftMargin, y);
+      doc.fontSize(7.5).font('Helvetica').fillColor('#4B5563').text('Tel: +91 8105328729 | +91 9353922505  •  support@noahclubs.in', leftMargin, y);
 
       // Header Right: Receipt Badge & Status
       const status = (receipt.payment?.status || receipt.receiptStatus || 'UNPAID').toUpperCase();
@@ -226,7 +226,7 @@ export async function generatePdfReceipt(receipt) {
       doc.fontSize(8).font('Helvetica-Bold').fillColor(darkColor).text('BAJAGOLI ESPORTS LOUNGE • NOAH GAMING', leftMargin, y);
       y += 11;
       doc.fontSize(7).font('Helvetica').fillColor('#6B7280').text(
-        'Shree Girija, 2nd Floor, Bajagoli, Karkala, Udupi, Karnataka – 574122 • +91 9353922505 | +91 9480357728 • support@noahclubs.in',
+        'Shree Girija, 2nd Floor, Bajagoli, Karkala, Udupi, Karnataka – 574122 • +91 8105328729 | +91 9353922505 • support@noahclubs.in',
         leftMargin,
         y
       );

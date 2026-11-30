@@ -44,7 +44,7 @@ export function generateReceipt({
   const brandName = 'NOAH GAMING';
   const loungeTagline = 'PLAY • CHILL • CONNECT';
   const loungeAddress = 'Shree Girija, 2nd Floor, Bajagoli, Karkala, Udupi, Karnataka – 574122';
-  const contactPhone = '+91 9353922505 | +91 9480357728';
+  const contactPhone = '+91 8105328729 | +91 9353922505';
   const contactEmail = 'support@noahclubs.in';
 
   const safePayment = payment || {};

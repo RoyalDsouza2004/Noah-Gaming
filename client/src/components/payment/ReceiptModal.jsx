@@ -250,7 +250,7 @@ const generatePrintHtml = (receipt) => {
       <div>
         <div class="brand-title">BAJAGOLI ESPORTS LOUNGE</div>
         <div class="brand-tagline">NOAH GAMING • PLAY • CHILL • CONNECT</div>
-        <div class="brand-sub">Shree Girija, 2nd Floor, Bajagoli, Karkala • +91 9353922505 | +91 9480357728</div>
+        <div class="brand-sub">Shree Girija, 2nd Floor, Bajagoli, Karkala • +91 8105328729 | +91 9353922505</div>
       </div>
       <div>
         <div style="text-align: right;">
@@ -356,7 +356,7 @@ const generatePrintHtml = (receipt) => {
 
     <div class="footer">
       BAJAGOLI ESPORTS LOUNGE • NOAH GAMING • Official Computer-Generated Receipt<br>
-      Shree Girija, 2nd Floor, Bajagoli, Karkala, Udupi, Karnataka – 574122 • +91 9353922505 | +91 9480357728 • support@noahclubs.in
+      Shree Girija, 2nd Floor, Bajagoli, Karkala, Udupi, Karnataka – 574122 • +91 8105328729 | +91 9353922505 • support@noahclubs.in
     </div>
   </div>
 </body>
