@@ -160,7 +160,7 @@ export const HomePage = ({
 
               {/* Single-Line Tagline (Never Wraps on Mobile) */}
               <p className="whitespace-nowrap text-[clamp(0.8rem,3.6vw,1.1rem)] sm:text-lg font-heading font-extrabold uppercase tracking-[0.14em] sm:tracking-[0.24em] text-transparent bg-clip-text bg-gradient-to-r from-[#851B2B] via-[#A51F35] to-[#851B2B] dark:from-[#D7FF00] dark:via-[#FFF4E8] dark:to-[#F5B942]">
-                PLAY. CHILL. CONNECT.
+                PLAY • CHILL • CONNECT
               </p>
 
               <p className="text-xs sm:text-base lg:text-lg text-slate-700 dark:text-[#E5CFD2] max-w-2xl mx-auto lg:mx-0 leading-relaxed font-sans font-medium">
