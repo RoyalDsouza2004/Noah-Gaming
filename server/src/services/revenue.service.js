@@ -126,13 +126,15 @@ export function getISTDateBoundaries(range = 'today', customStart = null, custom
 }
 
 /**
- * Ensures any booking-linked payment references an existing, non-cancelled/non-rejected/non-expired Booking.
+ * Ensures any booking-linked payment references an existing, non-rejected/non-expired Booking.
+ * Paid, non-refunded cancelled bookings (e.g., no-show forfeitures) remain included because
+ * net spend/revenue calculations already exclude REFUNDED status and subtract refundedAmount.
  * Standalone/membership payments (booking == null) are always preserved.
  */
 export async function getValidPaymentBookingFilter() {
   const [validBookingIds, validSubIds] = await Promise.all([
     Booking.distinct('_id', {
-      bookingStatus: { $nin: ['CANCELLED', 'REJECTED', 'EXPIRED'] },
+      bookingStatus: { $nin: ['REJECTED', 'EXPIRED'] },
     }),
     MembershipSubscription.distinct('_id'),
   ]);
