@@ -139,25 +139,20 @@ export async function calculateSessionPrice({
   if (isCombinedBooking && device.deviceType === 'PS5') {
     const dev1 = combinedDevices[0] || device;
     const dev2 = combinedDevices[1] || null;
-    const rule1 = await resolvePs5StandardRuleForDevice(dev1?._id);
-    const rule2 = await resolvePs5StandardRuleForDevice(dev2?._id);
-    const combinedAmountPaise = Math.round((rule1.amount || 7000) + (rule2.amount || 7000));
+    const standardRule = await resolvePs5StandardRuleForDevice(null);
+    const combinedAmountPaise = Math.round(standardRule.amount || 7000);
     pricingRule = {
-      _id: rule1._id || null,
+      _id: standardRule._id || null,
       name: 'Combined Both PS5 Hourly Rate',
       deviceType: 'PS5',
       billingType: 'PER_PLAYER_HOURLY',
       amount: combinedAmountPaise,
-      currency: rule1.currency || 'INR',
+      currency: standardRule.currency || 'INR',
     };
     combinedBreakdown = {
       isCombinedBooking: true,
       station1Name: dev1?.name || 'PS5 Station 1',
       station2Name: dev2?.name || 'PS5 Station 2',
-      station1RatePaise: rule1.amount || 7000,
-      station2RatePaise: rule2.amount || 7000,
-      station1RateRupees: (rule1.amount || 7000) / 100,
-      station2RateRupees: (rule2.amount || 7000) / 100,
       combinedRatePaise: combinedAmountPaise,
       combinedRateRupees: combinedAmountPaise / 100,
     };

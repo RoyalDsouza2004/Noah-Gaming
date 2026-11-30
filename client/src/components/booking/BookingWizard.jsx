@@ -174,10 +174,7 @@ export const BookingWizard = ({ initialDevice, initialGame, onBookingComplete, o
     );
     return devPlan ? Math.round(devPlan.amount / 100) : ps5NonExclusiveRate;
   };
-  const combinedPs5Rate =
-    ps5Devices.length >= 2
-      ? getPs5DeviceRate(ps5Devices[0]) + getPs5DeviceRate(ps5Devices[1])
-      : ps5NonExclusiveRate * 2;
+  const combinedPs5Rate = ps5NonExclusiveRate;
 
   // Max selectable players for current station (1 for GTA 6, 8 for Both PS5, device capacity otherwise)
   const maxStationPlayers =
@@ -818,7 +815,7 @@ export const BookingWizard = ({ initialDevice, initialGame, onBookingComplete, o
                         <Users className="w-3.5 h-3.5 text-[#851B2B] dark:text-[#D7FF00]" /> Both Stations Locked
                       </span>
                       <span className="text-[10px] font-bold text-[#851B2B] dark:text-[#F5B942]">
-                        ₹{getPs5DeviceRate(ps5Devices[0])} + ₹{getPs5DeviceRate(ps5Devices[1])}
+                        2–8 Players Total
                       </span>
                     </div>
                   </div>
@@ -1140,7 +1137,6 @@ export const BookingWizard = ({ initialDevice, initialGame, onBookingComplete, o
                 <div className="text-xs text-slate-500 dark:text-slate-400 space-y-1">
                   <span>
                     Formula: {pricingCategory === 'EXCLUSIVE' ? 1 : numberOfPlayers} Player{(pricingCategory === 'EXCLUSIVE' ? 1 : numberOfPlayers) > 1 ? 's' : ''} × ₹{fallbackUnitRate} × {duration} hr{duration > 1 ? 's' : ''}
-                    {isCombinedBooking && pricingQuote?.combinedBreakdown ? ` (₹${pricingQuote.combinedBreakdown.station1RateRupees} + ₹${pricingQuote.combinedBreakdown.station2RateRupees})` : ''}
                   </span>
                   {pricingQuote?.membershipBenefit?.applied && (
                     <span className="block text-emerald-600 dark:text-emerald-400 font-semibold">
