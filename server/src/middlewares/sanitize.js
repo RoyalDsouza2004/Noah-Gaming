@@ -13,8 +13,14 @@ function cleanObject(obj) {
 
   const cleaned = {};
   for (const key of Object.keys(obj)) {
-    // Strip operators like $gt, $ne, $where and dot-separated paths
-    if (key.startsWith('$') || key.includes('.')) {
+    // Strip MongoDB operators ($), path traversal (.), and prototype pollution keys
+    if (
+      key.startsWith('$') ||
+      key.includes('.') ||
+      key === '__proto__' ||
+      key === 'constructor' ||
+      key === 'prototype'
+    ) {
       continue;
     }
     cleaned[key] = cleanObject(obj[key]);

@@ -197,7 +197,11 @@ export function verifyPaymentSignature({ orderId, paymentId, signature, secret =
     const activeSecret =
       secret ||
       process.env.RAZORPAY_KEY_SECRET ||
-      'noah_gaming_secure_test_fallback_secret_2026';
+      (process.env.NODE_ENV === 'production' ? '' : 'noah_gaming_secure_test_fallback_secret_2026');
+
+    if (!activeSecret) {
+      return false;
+    }
 
     const payload = `${orderId}|${paymentId}`;
     const expectedSignature = crypto
@@ -253,7 +257,11 @@ export function verifyWebhookSignature({ rawBody, signature, secret = null }) {
     const activeSecret =
       secret ||
       process.env.RAZORPAY_WEBHOOK_SECRET ||
-      'noah_gaming_secure_webhook_secret_2026';
+      (process.env.NODE_ENV === 'production' ? '' : 'noah_gaming_secure_webhook_secret_2026');
+
+    if (!activeSecret) {
+      return false;
+    }
 
     const bodyStr = typeof rawBody === 'string' ? rawBody : rawBody.toString('utf8');
     const expectedSignature = crypto

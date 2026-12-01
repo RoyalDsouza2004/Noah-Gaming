@@ -21,7 +21,10 @@ export const getHealth = (req, res) => {
       timestampUTC: now.toISOString(),
       timestampIST: istTime,
       timezone: TIMEZONE,
-      database: dbStatus,
+      database: {
+        connected: Boolean(dbStatus.connected),
+        readyState: dbStatus.readyState,
+      },
       environment: process.env.NODE_ENV || 'development',
       version: '1.0.0',
     },

@@ -11,7 +11,7 @@ import {
 } from '../services/payment.service.js';
 import { generateReceipt } from '../utils/receiptGenerator.js';
 import { generatePdfReceipt } from '../services/pdfReceipt.service.js';
-import { generateTestPaymentSignature, getRazorpayKeyId } from '../services/razorpay.service.js';
+import { generateTestPaymentSignature, getRazorpayKeyId, getRazorpayConfigStatus } from '../services/razorpay.service.js';
 import { FEATURES, PAYMENT_MESSAGES, getSystemFeatures } from '../config/features.js';
 
 /**
@@ -143,10 +143,36 @@ export const verifyPayment = async (req, res) => {
  */
 export const getTestSignature = async (req, res) => {
   try {
+    const configStatus = getRazorpayConfigStatus();
+    const allowSimulation =
+      process.env.NODE_ENV !== 'production' &&
+      (!configStatus.isConfigured || process.env.ALLOW_TEST_PAYMENT_SIMULATION === 'true');
+
+    if (!allowSimulation) {
+      return res.status(403).json({
+        success: false,
+        message: 'Test signature simulation is disabled in production or when Razorpay credentials are active.',
+      });
+    }
+
     const { orderId } = req.body;
     if (!orderId) {
       return res.status(400).json({ success: false, message: 'orderId is required' });
     }
+
+    const pendingPayment = await Payment.findOne({
+      gatewayOrderId: String(orderId).trim(),
+      customer: req.user._id,
+      paymentStatus: 'PENDING',
+    });
+
+    if (!pendingPayment) {
+      return res.status(403).json({
+        success: false,
+        message: 'No pending payment order owned by your account matches this orderId.',
+      });
+    }
+
     const paymentId = `pay_sim_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const signature = generateTestPaymentSignature(orderId, paymentId);
     res.status(200).json({

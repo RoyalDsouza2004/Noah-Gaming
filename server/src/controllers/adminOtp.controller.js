@@ -4,6 +4,7 @@ import OtpVerification from '../models/OtpVerification.js';
 import OtpAuditLog from '../models/OtpAuditLog.js';
 import EmailLog from '../models/EmailLog.js';
 import ActivityLog from '../models/ActivityLog.js';
+import { escapeRegex } from '../utils/regex.js';
 
 /**
  * 1. Get Pending & Recent OTP Verification Requests
@@ -34,7 +35,7 @@ export const getPendingOtpRequests = async (req, res) => {
 
     // Search query on email, phone, or name
     if (search && search.trim()) {
-      const regex = new RegExp(search.trim(), 'i');
+      const regex = new RegExp(escapeRegex(search), 'i');
       query.$or = [{ email: regex }, { phone: regex }, { userName: regex }];
     }
 
@@ -356,7 +357,7 @@ export const getOtpHistory = async (req, res) => {
     }
 
     if (search && search.trim()) {
-      const regex = new RegExp(search.trim(), 'i');
+      const regex = new RegExp(escapeRegex(search), 'i');
       query.$or = [{ email: regex }, { phone: regex }, { userName: regex }, { note: regex }];
     }
 

@@ -8,8 +8,6 @@ export const authenticate = async (req, res, next) => {
 
     if (authHeader && authHeader.startsWith('Bearer ')) {
       token = authHeader.split(' ')[1];
-    } else if (req.query && req.query.token) {
-      token = req.query.token;
     }
 
     if (!token) {
@@ -19,9 +17,18 @@ export const authenticate = async (req, res, next) => {
       });
     }
 
+    const jwtSecret = process.env.JWT_SECRET;
+    if (!jwtSecret && process.env.NODE_ENV === 'production') {
+      return res.status(500).json({
+        success: false,
+        message: 'Server authentication configuration error.',
+      });
+    }
+
     const decoded = jwt.verify(
       token,
-      process.env.JWT_SECRET || 'nexus_gaming_lounge_secret_fallback'
+      jwtSecret || 'nexus_gaming_lounge_secret_fallback',
+      { algorithms: ['HS256'] }
     );
 
     // Fetch user to ensure user exists and is active

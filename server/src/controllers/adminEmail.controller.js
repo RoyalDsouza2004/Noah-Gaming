@@ -1,4 +1,5 @@
 import EmailLog from '../models/EmailLog.js';
+import { escapeRegex } from '../utils/regex.js';
 import ActivityLog from '../models/ActivityLog.js';
 import {
   getEmailServiceStatus,
@@ -57,7 +58,7 @@ export const getEmailLogs = async (req, res) => {
     }
 
     if (search && search.trim()) {
-      const regex = new RegExp(search.trim(), 'i');
+      const regex = new RegExp(escapeRegex(search), 'i');
       filter.$or = [{ recipient: regex }, { subject: regex }, { resendEmailId: regex }];
     }
 

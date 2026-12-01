@@ -13,6 +13,7 @@ import TrustedDevice from '../models/TrustedDevice.js';
 import ParentalConsent from '../models/ParentalConsent.js';
 import { revokeAllTrustedDevicesForUser } from '../services/trustedDevice.service.js';
 import { calculateAgeFromDob, getTodayISTParts } from '../utils/ageVerification.js';
+import { escapeRegex } from '../utils/regex.js';
 import { ROLES } from '../config/constants.js';
 import { isUserPrimaryAdmin } from '../middlewares/rbac.js';
 import {
@@ -64,7 +65,7 @@ export const getUsersList = async (req, res) => {
 
     // 1. Text search across name, email, phone, customerId
     if (search && search.trim()) {
-      const cleanSearch = search.trim();
+      const cleanSearch = escapeRegex(search);
       const regex = new RegExp(cleanSearch, 'i');
       query.$or = [
         { name: regex },

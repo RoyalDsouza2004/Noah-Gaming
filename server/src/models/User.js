@@ -251,7 +251,12 @@ userSchema.methods.generateAuthToken = function () {
     accountType: this.accountType || 'REGISTERED',
     isGuest: !!this.isGuest,
   };
-  return jwt.sign(payload, process.env.JWT_SECRET || 'nexus_gaming_lounge_secret_fallback', {
+  const jwtSecret = process.env.JWT_SECRET;
+  if (!jwtSecret && process.env.NODE_ENV === 'production') {
+    throw new Error('JWT_SECRET must be configured in production');
+  }
+  return jwt.sign(payload, jwtSecret || 'nexus_gaming_lounge_secret_fallback', {
+    algorithm: 'HS256',
     expiresIn: process.env.JWT_EXPIRES_IN || '7d',
   });
 };

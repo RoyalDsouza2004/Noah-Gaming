@@ -3,6 +3,7 @@ import User from '../models/User.js';
 import AdminAssistanceRequest from '../models/AdminAssistanceRequest.js';
 import OtpVerification from '../models/OtpVerification.js';
 import ActivityLog from '../models/ActivityLog.js';
+import { escapeRegex } from '../utils/regex.js';
 
 /**
  * 1. Get Pending & Recent Admin Assistance Requests
@@ -23,7 +24,7 @@ export const getAssistanceRequests = async (req, res) => {
     }
 
     if (search && search.trim()) {
-      const regex = new RegExp(search.trim(), 'i');
+      const regex = new RegExp(escapeRegex(search), 'i');
       query.$or = [{ email: regex }, { phone: regex }, { userName: regex }];
     }
 
@@ -314,7 +315,7 @@ export const getAssistanceHistory = async (req, res) => {
     }
 
     if (search && search.trim()) {
-      const regex = new RegExp(search.trim(), 'i');
+      const regex = new RegExp(escapeRegex(search), 'i');
       query.$or = [{ email: regex }, { phone: regex }, { userName: regex }];
     }
 
