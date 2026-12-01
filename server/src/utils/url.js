@@ -1,59 +1,111 @@
 /**
- * Utility for resolving frontend application URLs across environments.
- * Prioritizes configured production domains and handles local development.
+ * Central utility for resolving the canonical NOAH GAMING frontend URL and validating redirect origins.
+ * Production canonical frontend domain: https://gaming.noahclubs.in
  */
 
-export function getFrontendUrl(req = null) {
-  // 1. Explicit environment variable FRONTEND_URL
-  if (process.env.FRONTEND_URL && process.env.FRONTEND_URL.trim()) {
-    return process.env.FRONTEND_URL.trim().replace(/\/+$/, '');
-  }
+export const CANONICAL_FRONTEND_URL = 'https://gaming.noahclubs.in';
+export const DEV_DEFAULT_FRONTEND_URL = 'http://localhost:5173';
 
-  // 2. Explicit environment variable CLIENT_URL
-  if (process.env.CLIENT_URL && process.env.CLIENT_URL.trim()) {
-    return process.env.CLIENT_URL.trim().replace(/\/+$/, '');
-  }
+const LEGACY_PREVIEW_HOST_PATTERNS = [
+  /^client-ebon-ten-20\.vercel\.app$/i,
+  /\.vercel\.app$/i,
+  /\.pages\.dev$/i,
+];
 
-  // 3. Request origin header (if available and valid)
-  if (req && typeof req.get === 'function') {
-    const origin = req.get('origin') || req.get('referer');
-    if (origin && origin.startsWith('http')) {
-      const cleanOrigin = origin.split('#')[0].split('?')[0].replace(/\/+$/, '');
-      if (process.env.NODE_ENV === 'production') {
-        if (!cleanOrigin.includes('localhost') && !cleanOrigin.includes('127.0.0.1')) {
-          return cleanOrigin;
-        }
-      } else {
-        return cleanOrigin;
-      }
-    }
+function isLegacyPreviewHost(urlStr) {
+  try {
+    const parsed = new URL(urlStr);
+    return LEGACY_PREVIEW_HOST_PATTERNS.some((re) => re.test(parsed.hostname));
+  } catch {
+    return true;
   }
+}
 
-  // 4. Production fallback: Official deployed NOAH GAMING frontend domain
-  if (process.env.NODE_ENV === 'production') {
-    return 'https://client-ebon-ten-20.vercel.app';
+function isLocalhostUrl(urlStr) {
+  try {
+    const parsed = new URL(urlStr);
+    return parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+  } catch {
+    return false;
   }
+}
 
-  // 5. Parse CORS_ORIGIN if provided
-  if (process.env.CORS_ORIGIN) {
-    const origins = process.env.CORS_ORIGIN.split(',').map((s) => s.trim());
-    if (process.env.NODE_ENV === 'production') {
-      const prodOrigin = origins.find(
-        (o) => !o.includes('localhost') && !o.includes('127.0.0.1') && o.startsWith('http')
-      );
-      if (prodOrigin) return prodOrigin.replace(/\/+$/, '');
-    } else {
-      const devOrigin = origins.find((o) => o.startsWith('http'));
-      if (devOrigin) return devOrigin.replace(/\/+$/, '');
-    }
+function normalizeHttpUrl(raw) {
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    return parsed.origin;
+  } catch {
+    return null;
   }
-
-  // 6. Default local development frontend port
-  return 'http://localhost:5173';
 }
 
 /**
- * Builds a valid, safely encoded password-reset URL pointing to the deployed frontend.
+ * Explicit allowlist of trusted production frontend origins.
+ */
+export function getTrustedFrontendOrigins() {
+  const origins = new Set([CANONICAL_FRONTEND_URL]);
+  const envCandidates = [process.env.FRONTEND_URL, process.env.CLIENT_URL];
+  for (const candidate of envCandidates) {
+    const norm = normalizeHttpUrl(candidate);
+    if (norm && !isLegacyPreviewHost(norm) && !isLocalhostUrl(norm)) {
+      origins.add(norm);
+    }
+  }
+  return Array.from(origins);
+}
+
+/**
+ * Resolves the canonical frontend URL.
+ * - In production: ALWAYS resolves to https://gaming.noahclubs.in (or explicitly configured non-preview production origin),
+ *   never leaking localhost or legacy Vercel/Cloudflare preview URLs into customer emails or links.
+ * - In development/test: allows localhost dev origin or configured FRONTEND_URL, falling back to http://localhost:5173.
+ */
+export function getFrontendUrl(req = null) {
+  const isProd = process.env.NODE_ENV === 'production';
+
+  if (isProd) {
+    const envUrl = normalizeHttpUrl(process.env.FRONTEND_URL) || normalizeHttpUrl(process.env.CLIENT_URL);
+    if (envUrl && !isLegacyPreviewHost(envUrl) && !isLocalhostUrl(envUrl)) {
+      return envUrl;
+    }
+    return CANONICAL_FRONTEND_URL;
+  }
+
+  // Non-production: respect explicit non-legacy FRONTEND_URL / CLIENT_URL if configured
+  const explicit = normalizeHttpUrl(process.env.FRONTEND_URL) || normalizeHttpUrl(process.env.CLIENT_URL);
+  if (explicit && !isLegacyPreviewHost(explicit)) {
+    return explicit;
+  }
+
+  // Allow local dev origin from request if localhost
+  if (req && typeof req.get === 'function') {
+    const origin = normalizeHttpUrl(req.get('origin') || req.get('referer'));
+    if (origin && isLocalhostUrl(origin)) {
+      return origin;
+    }
+  }
+
+  return DEV_DEFAULT_FRONTEND_URL;
+}
+
+/**
+ * Validates that a frontend redirect URL belongs to an explicit trusted origin (prevents open redirects).
+ */
+export function isAllowedRedirectUrl(targetUrl) {
+  const norm = normalizeHttpUrl(targetUrl);
+  if (!norm) return false;
+  const trusted = getTrustedFrontendOrigins();
+  if (process.env.NODE_ENV !== 'production' && isLocalhostUrl(norm)) {
+    return true;
+  }
+  return trusted.includes(norm);
+}
+
+/**
+ * Builds a valid, safely encoded password-reset URL pointing to the canonical frontend.
  */
 export function getPasswordResetUrl(token, req = null) {
   const baseUrl = getFrontendUrl(req);

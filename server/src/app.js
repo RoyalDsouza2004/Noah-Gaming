@@ -49,11 +49,18 @@ app.use(
 
 // Multi-Origin Cross-Origin Resource Sharing (CORS)
 const getAllowedOrigins = () => {
-  const raw = process.env.CORS_ORIGIN || 'http://localhost:5173';
-  return raw
+  const isProd = process.env.NODE_ENV === 'production';
+  const raw = process.env.CORS_ORIGIN || (isProd ? 'https://gaming.noahclubs.in' : 'http://localhost:5173,https://gaming.noahclubs.in');
+  const origins = raw
     .split(',')
     .map((s) => s.trim().replace(/\/+$/, ''))
-    .filter(Boolean);
+    .filter(Boolean)
+    .filter((o) => (!isProd ? true : !o.includes('localhost') && !o.includes('127.0.0.1')));
+
+  if (!origins.includes('https://gaming.noahclubs.in')) {
+    origins.push('https://gaming.noahclubs.in');
+  }
+  return origins;
 };
 
 const isOriginAllowed = (origin, allowedPatterns) => {
