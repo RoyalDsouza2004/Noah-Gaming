@@ -302,6 +302,16 @@ export const AuthProvider = ({ children }) => {
         };
       }
 
+      if (response.requiresParentalConsent) {
+        return {
+          success: false,
+          requiresParentalConsent: true,
+          providerConfigured: Boolean(response.providerConfigured),
+          message: response.message,
+          data: response.data,
+        };
+      }
+
       if (response.requiresConversion) {
         return {
           success: false,

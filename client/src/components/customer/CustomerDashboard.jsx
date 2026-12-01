@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { userProfileApi } from '../../api/userProfile.js';
+import { complianceApi } from '../../api/compliance.js';
 import { userManagementApi } from '../../api/userManagement.js';
 import { membershipApi } from '../../api/membership.js';
 import { paymentApi } from '../../api/payment.js';
@@ -186,6 +187,25 @@ export const CustomerDashboard = ({ onOpenBooking, onOpenMyBookings, onClose, in
   const [revokingDeviceId, setRevokingDeviceId] = useState(null);
   const [revokingAllDevices, setRevokingAllDevices] = useState(false);
 
+  // Marketing Email Preferences state (CAN-SPAM)
+  const [marketingOptIn, setMarketingOptIn] = useState(false);
+  const [marketingSaving, setMarketingSaving] = useState(false);
+
+  const handleToggleMarketingOptIn = async (nextVal) => {
+    setMarketingSaving(true);
+    try {
+      const res = await complianceApi.updateMarketingPreferences(nextVal);
+      if (res?.success) {
+        setMarketingOptIn(Boolean(res.data?.marketingOptIn));
+        showToast.success(res.message);
+      }
+    } catch (err) {
+      showToast.error(err.message || 'Failed to update marketing preferences.');
+    } finally {
+      setMarketingSaving(false);
+    }
+  };
+
   const fetchTrustedDevices = async () => {
     setTrustedDevicesLoading(true);
     try {
@@ -235,7 +255,7 @@ export const CustomerDashboard = ({ onOpenBooking, onOpenMyBookings, onClose, in
     setLoading(true);
     setActionError('');
     try {
-      const [dashRes, histRes, payRes, subsRes, usageRes, notifRes, tdRes] = await Promise.all([
+      const [dashRes, histRes, payRes, subsRes, usageRes, notifRes, tdRes, mktRes] = await Promise.all([
         userProfileApi.getDashboard(),
         userProfileApi.getGamingHistory(`filter=${historyFilter}&status=${statusFilter}${customStartDate ? `&startDate=${customStartDate}` : ''}${customEndDate ? `&endDate=${customEndDate}` : ''}`),
         userProfileApi.getPaymentHistory(),
@@ -243,9 +263,13 @@ export const CustomerDashboard = ({ onOpenBooking, onOpenMyBookings, onClose, in
         membershipApi.getMyUsage(),
         userProfileApi.getNotifications(),
         userProfileApi.getTrustedDevices().catch(() => null),
+        complianceApi.getMarketingPreferences().catch(() => null),
       ]);
       if (tdRes?.success) {
         setTrustedDevices(tdRes.data?.devices || []);
+      }
+      if (mktRes?.success) {
+        setMarketingOptIn(Boolean(mktRes.data?.marketingOptIn));
       }
 
       if (dashRes.success) {
@@ -1850,6 +1874,31 @@ export const CustomerDashboard = ({ onOpenBooking, onOpenMyBookings, onClose, in
                 })}
               </div>
             )}
+          </div>
+
+          {/* Marketing Email Preferences (CAN-SPAM) */}
+          <div className="p-5 rounded-2xl bg-slate-900 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <h3 className="text-base font-bold font-heading text-white flex items-center gap-2">
+                <Mail className="w-5 h-5 text-amber-400" />
+                Marketing &amp; Promotional Emails
+              </h3>
+              <p className="text-[11px] text-slate-400 mt-1">
+                Receive optional tournament announcements and promotional offers. Essential OTP, booking, and receipt emails are always delivered.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={marketingSaving}
+              onClick={() => handleToggleMarketingOptIn(!marketingOptIn)}
+              className={`px-4 py-2 rounded-xl text-xs font-bold transition-colors shrink-0 ${
+                marketingOptIn
+                  ? 'bg-emerald-600/20 border border-emerald-500/40 text-emerald-300 hover:bg-emerald-600/30'
+                  : 'bg-slate-800 border border-slate-700 text-slate-300 hover:bg-slate-700'
+              }`}
+            >
+              {marketingSaving ? 'Saving...' : marketingOptIn ? 'Subscribed (Click to Unsubscribe)' : 'Unsubscribed (Click to Opt In)'}
+            </button>
           </div>
 
           {/* Web Push Notification Settings */}

@@ -53,6 +53,12 @@ const registerValidation = [
     .withMessage('Password is required')
     .isLength({ min: 6 })
     .withMessage('Password must be at least 6 characters long'),
+  body('dateOfBirth')
+    .trim()
+    .notEmpty()
+    .withMessage('Date of Birth is required')
+    .matches(/^\d{4}-\d{2}-\d{2}$/)
+    .withMessage('Date of Birth must be a valid date (YYYY-MM-DD)'),
 ];
 
 // Login validation rules

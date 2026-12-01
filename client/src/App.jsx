@@ -23,6 +23,11 @@ import { notificationApi } from './api/notifications.js';
 import { showToast } from './utils/toast.js';
 import { fetchFeatureFlags } from './utils/featureFlags.js';
 import { navigate, getRoutePath } from './utils/navigation.js';
+import {
+  PrivacyConsentBanner,
+  PrivacyPolicyModal,
+  ComplianceTokenModal,
+} from './components/compliance/PrivacyComplianceUi.jsx';
 
 function AppContent() {
   const { user, loading, openLoginModal, logout } = useAuth();
@@ -42,6 +47,22 @@ function AppContent() {
   const [adminInitialTab, setAdminInitialTab] = useState('overview');
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [privacyPolicyOpen, setPrivacyPolicyOpen] = useState(false);
+  const [complianceModal, setComplianceModal] = useState({ mode: null, token: null });
+
+  useEffect(() => {
+    const openPrivacy = () => setPrivacyPolicyOpen(true);
+    window.addEventListener('open-privacy-policy', openPrivacy);
+    if (typeof window !== 'undefined') {
+      const path = window.location.pathname.replace(/^\/+|\/+$/g, '');
+      const params = new URLSearchParams(window.location.search);
+      const tokenParam = params.get('token');
+      if (tokenParam && (path === 'unsubscribe' || path === 'parental-consent')) {
+        setComplianceModal({ mode: path, token: tokenParam });
+      }
+    }
+    return () => window.removeEventListener('open-privacy-policy', openPrivacy);
+  }, []);
 
   // Guarantee homepage always initializes cleanly at the top of the viewport
   useEffect(() => {
@@ -733,6 +754,17 @@ function AppContent() {
         activeNav={activeNav}
         onNavigate={handleNavigate}
         openLoginModal={openLoginModal}
+      />
+
+      <PrivacyConsentBanner onOpenPolicy={() => setPrivacyPolicyOpen(true)} />
+      <PrivacyPolicyModal isOpen={privacyPolicyOpen} onClose={() => setPrivacyPolicyOpen(false)} />
+      <ComplianceTokenModal
+        mode={complianceModal.mode}
+        token={complianceModal.token}
+        onClose={() => {
+          setComplianceModal({ mode: null, token: null });
+          navigate('/', true);
+        }}
       />
     </div>
   );

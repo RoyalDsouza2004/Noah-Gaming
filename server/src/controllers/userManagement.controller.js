@@ -10,7 +10,9 @@ import MembershipSubscription from '../models/MembershipSubscription.js';
 import MembershipPlan from '../models/MembershipPlan.js';
 import ActivityLog from '../models/ActivityLog.js';
 import TrustedDevice from '../models/TrustedDevice.js';
+import ParentalConsent from '../models/ParentalConsent.js';
 import { revokeAllTrustedDevicesForUser } from '../services/trustedDevice.service.js';
+import { calculateAgeFromDob, getTodayISTParts } from '../utils/ageVerification.js';
 import { ROLES } from '../config/constants.js';
 import { isUserPrimaryAdmin } from '../middlewares/rbac.js';
 import {
@@ -50,12 +52,14 @@ export const getUsersList = async (req, res) => {
       role = 'ALL',
       accountStatus = 'ALL',
       membershipStatus = 'ALL',
+      ageGroup = 'ALL',
       page = 1,
       limit = 15,
       sortBy = 'createdAt',
       sortOrder = 'desc',
     } = req.query;
 
+    const isAdminCaller = req.user?.role === 'admin';
     const query = {};
 
     // 1. Text search across name, email, phone, customerId
@@ -90,6 +94,17 @@ export const getUsersList = async (req, res) => {
       query['membership.status'] = membershipStatus.toUpperCase();
     }
 
+    // 6. Filter by ageGroup (Admin-only; Front Desk cannot filter or view age/DOB)
+    if (isAdminCaller && ageGroup && ageGroup !== 'ALL') {
+      const { year: todayY, month: todayM, day: todayD } = getTodayISTParts();
+      const eighteenCutoff = new Date(Date.UTC(todayY - 18, todayM - 1, todayD));
+      if (ageGroup.toUpperCase() === 'UNDER_18') {
+        query.dateOfBirth = { $gt: eighteenCutoff };
+      } else if (ageGroup.toUpperCase() === 'ADULT_18_PLUS') {
+        query.dateOfBirth = { $lte: eighteenCutoff };
+      }
+    }
+
     const pageNum = Math.max(1, parseInt(page, 10) || 1);
     const limitNum = Math.max(1, Math.min(100, parseInt(limit, 10) || 15));
     const skip = (pageNum - 1) * limitNum;
@@ -98,11 +113,15 @@ export const getUsersList = async (req, res) => {
     const sort = {};
     sort[sortBy] = sortOrder === 'asc' ? 1 : -1;
 
-    // Fetch users and total count
+    // Fetch users and total count (only select dateOfBirth internally for Admin age calculation; never return raw DOB in list)
+    const userSelect = isAdminCaller
+      ? '+dateOfBirth -password -conversionOtp -passwordResetOtp'
+      : '-password -conversionOtp -passwordResetOtp -ageVerification';
+
     const [users, total] = await Promise.all([
       User.find(query)
         .populate('membership.planId', 'name tier isUnlimited dailyUsageLimit')
-        .select('-password -conversionOtp -passwordResetOtp')
+        .select(userSelect)
         .sort(sort)
         .skip(skip)
         .limit(limitNum)
@@ -159,6 +178,16 @@ export const getUsersList = async (req, res) => {
     const sessionMap = new Map(sessionStats.map((s) => [s._id.toString(), s.totalSessions]));
     const paymentMap = new Map(paymentStats.map((p) => [p._id.toString(), p.verifiedSpendPaise]));
 
+    const consentMap = new Map();
+    if (isAdminCaller && userIds.length > 0) {
+      const consents = await ParentalConsent.find({ userId: { $in: userIds } })
+        .select('userId status verificationMethod')
+        .lean();
+      for (const c of consents) {
+        consentMap.set(c.userId.toString(), c);
+      }
+    }
+
     const enrichedUsers = users.map((u) => {
       const uid = u._id.toString();
       const bStat = bookingMap.get(uid) || { totalBookings: 0, totalPaidPaise: 0, outstandingBalancePaise: 0 };
@@ -166,8 +195,35 @@ export const getUsersList = async (req, res) => {
       const verifiedSpendPaise = paymentMap.get(uid) || bStat.totalPaidPaise || 0;
       const resolvedAccountType = u.accountType || (u.isGuest || (u.email && u.email.startsWith('guest.')) ? 'GUEST' : 'REGISTERED');
 
+      // Strip raw dateOfBirth from table response even for Admin
+      const { dateOfBirth: rawDob, ageVerification: rawAgeVerif, ...safeUserFields } = u;
+
+      let adminAgeFields = {};
+      if (isAdminCaller) {
+        const calculatedAge = rawDob ? calculateAgeFromDob(rawDob) : null;
+        const isMinor = calculatedAge !== null ? calculatedAge < 18 : false;
+        const consent = consentMap.get(uid);
+        let parentalConsentStatus = 'NOT_REQUIRED';
+        if (isMinor) {
+          if (consent?.status === 'VERIFIED' || rawAgeVerif?.status === 'MINOR_CONSENT_VERIFIED') {
+            parentalConsentStatus = 'VERIFIED';
+          } else if (consent?.status === 'WITHDRAWN' || rawAgeVerif?.status === 'CONSENT_WITHDRAWN') {
+            parentalConsentStatus = 'WITHDRAWN';
+          } else {
+            parentalConsentStatus = 'PENDING';
+          }
+        }
+        adminAgeFields = {
+          calculatedAge,
+          isMinor,
+          parentalConsentStatus,
+          ageVerificationStatus: rawAgeVerif?.status || 'UNVERIFIED',
+        };
+      }
+
       return {
-        ...u,
+        ...safeUserFields,
+        ...adminAgeFields,
         accountType: resolvedAccountType,
         isGuest: resolvedAccountType === 'GUEST',
         totalBookings: bStat.totalBookings,
@@ -226,12 +282,13 @@ export const getUserDetails = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Invalid User ID format' });
     }
 
+    const isAdminCaller = req.user?.role === 'admin';
     const user = await User.findById(id)
       .populate('membership.planId')
       .populate('membership.subscriptionId')
       .populate('guestConvertedBy', 'name role email')
       .populate('mergedInto', 'name phone email customerId')
-      .select('-password -conversionOtp -passwordResetOtp');
+      .select(isAdminCaller ? '+dateOfBirth -password -conversionOtp -passwordResetOtp' : '-password -conversionOtp -passwordResetOtp');
 
     if (!user) {
       return res.status(404).json({ success: false, message: 'Customer account not found' });
@@ -309,10 +366,32 @@ export const getUserDetails = async (req, res) => {
       membershipPlan: s.membershipPlan || s.plan,
     }));
 
+    const safeUserObj = user.toSafeObject();
+    if (!isAdminCaller) {
+      delete safeUserObj.ageVerification;
+    }
+
+    let ageInfo = null;
+    if (isAdminCaller) {
+      const calculatedAge = user.dateOfBirth ? calculateAgeFromDob(user.dateOfBirth) : null;
+      const isMinor = calculatedAge !== null ? calculatedAge < 18 : false;
+      const consentRecord = await ParentalConsent.findOne({ userId: user._id })
+        .select('parentName parentEmail relationship status verificationMethod providerName verifiedAt withdrawnAt createdAt')
+        .lean();
+      ageInfo = {
+        calculatedAge,
+        isMinor,
+        dateOfBirth: user.dateOfBirth ? user.dateOfBirth.toISOString().slice(0, 10) : null,
+        ageVerificationStatus: user.ageVerification?.status || 'UNVERIFIED',
+        parentalConsent: consentRecord || null,
+      };
+    }
+
     res.status(200).json({
       success: true,
       data: {
-        user: user.toSafeObject(),
+        user: safeUserObj,
+        ...(isAdminCaller ? { ageInfo } : {}),
         metrics: {
           totalBookingsCount,
           completedBookings,

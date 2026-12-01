@@ -49,6 +49,7 @@ export const UserManagementTab = ({ isAdmin = false }) => {
   const [roleFilter, setRoleFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [membershipFilter, setMembershipFilter] = useState('ALL');
+  const [ageGroupFilter, setAgeGroupFilter] = useState('ALL');
   const [kpis, setKpis] = useState({
     totalUsersCount: 0,
     totalGuestsCount: 0,
@@ -126,6 +127,7 @@ export const UserManagementTab = ({ isAdmin = false }) => {
         role: roleFilter,
         accountStatus: statusFilter,
         membershipStatus: membershipFilter,
+        ...(isAdmin ? { ageGroup: ageGroupFilter } : {}),
       });
 
       if (res?.success) {
@@ -147,7 +149,7 @@ export const UserManagementTab = ({ isAdmin = false }) => {
 
   useEffect(() => {
     fetchUsers();
-  }, [page, limit, accountType, roleFilter, statusFilter, membershipFilter]);
+  }, [page, limit, accountType, roleFilter, statusFilter, membershipFilter, ageGroupFilter]);
 
   const handleSearchSubmit = (e) => {
     e.preventDefault();
@@ -581,6 +583,22 @@ export const UserManagementTab = ({ isAdmin = false }) => {
             <option value="ACTIVE">Active Membership</option>
             <option value="NONE">No Pass</option>
           </select>
+
+          {/* Age Group Filter (Admin Only) */}
+          {isAdmin && (
+            <select
+              value={ageGroupFilter}
+              onChange={(e) => {
+                setAgeGroupFilter(e.target.value);
+                setPage(1);
+              }}
+              className="px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-[#171014] border border-slate-200 dark:border-[#49202C] text-slate-900 dark:text-[#FFF4E8] focus:outline-none focus:border-[#851B2B]"
+            >
+              <option value="ALL">All Ages</option>
+              <option value="UNDER_18">Under 18</option>
+              <option value="ADULT_18_PLUS">18 or older</option>
+            </select>
+          )}
         </div>
       </div>
 
@@ -604,6 +622,7 @@ export const UserManagementTab = ({ isAdmin = false }) => {
                 <tr>
                   <th className="p-3.5">Customer & ID</th>
                   <th className="p-3.5">Contact Details</th>
+                  {isAdmin && <th className="p-3.5">Age</th>}
                   <th className="p-3.5">Account Type</th>
                   <th className="p-3.5">Role</th>
                   <th className="p-3.5">Status</th>
@@ -650,6 +669,45 @@ export const UserManagementTab = ({ isAdmin = false }) => {
                           </div>
                         </div>
                       </td>
+
+                      {/* Age (Admin Only — never shows raw DOB in table) */}
+                      {isAdmin && (
+                        <td className="p-3.5">
+                          {u.calculatedAge !== null && u.calculatedAge !== undefined ? (
+                            <div className="space-y-1">
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-mono font-bold text-slate-900 dark:text-white">
+                                  {u.calculatedAge} yrs
+                                </span>
+                                {u.isMinor && (
+                                  <span className="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                                    Under 18
+                                  </span>
+                                )}
+                              </div>
+                              {u.isMinor && (
+                                <div>
+                                  {u.parentalConsentStatus === 'VERIFIED' ? (
+                                    <span className="text-[10px] font-semibold text-emerald-400">
+                                      Parental Consent Verified
+                                    </span>
+                                  ) : u.parentalConsentStatus === 'WITHDRAWN' ? (
+                                    <span className="text-[10px] font-semibold text-rose-400">
+                                      Consent Withdrawn
+                                    </span>
+                                  ) : (
+                                    <span className="text-[10px] font-semibold text-amber-300">
+                                      Parental Consent Pending
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-[11px] text-slate-400 dark:text-[#C7A5A8]/60">—</span>
+                          )}
+                        </td>
+                      )}
 
                       {/* Account Type */}
                       <td className="p-3.5">
@@ -974,6 +1032,47 @@ export const UserManagementTab = ({ isAdmin = false }) => {
                           <span className="text-[#C7A5A8]">Account Status:</span>
                           <span className="font-bold text-emerald-400">{selectedUserDetail.user?.accountStatus}</span>
                         </div>
+                        {isAdmin && selectedUserDetail.ageInfo && (
+                          <>
+                            <div className="flex justify-between py-1 border-t border-[#49202C]/60 mt-1 pt-2">
+                              <span className="text-[#C7A5A8]">Calculated Age:</span>
+                              <span className="font-mono font-bold text-white">
+                                {selectedUserDetail.ageInfo.calculatedAge !== null
+                                  ? `${selectedUserDetail.ageInfo.calculatedAge} yrs`
+                                  : 'Not Provided'}
+                                {selectedUserDetail.ageInfo.isMinor && (
+                                  <span className="ml-1.5 px-1.5 py-0.5 rounded text-[9px] bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                                    Under 18
+                                  </span>
+                                )}
+                              </span>
+                            </div>
+                            {selectedUserDetail.ageInfo.dateOfBirth && (
+                              <div className="flex justify-between py-1">
+                                <span className="text-[#C7A5A8]">Date of Birth (Admin):</span>
+                                <span className="font-mono text-slate-200">{selectedUserDetail.ageInfo.dateOfBirth}</span>
+                              </div>
+                            )}
+                            {selectedUserDetail.ageInfo.isMinor && (
+                              <div className="flex justify-between py-1">
+                                <span className="text-[#C7A5A8]">Parental Consent:</span>
+                                <span
+                                  className={`font-bold ${
+                                    selectedUserDetail.ageInfo.parentalConsent?.status === 'VERIFIED'
+                                      ? 'text-emerald-400'
+                                      : 'text-amber-300'
+                                  }`}
+                                >
+                                  {selectedUserDetail.ageInfo.parentalConsent?.status === 'VERIFIED'
+                                    ? 'Parental Consent Verified'
+                                    : selectedUserDetail.ageInfo.parentalConsent?.status === 'WITHDRAWN'
+                                    ? 'Consent Withdrawn'
+                                    : 'Parental Consent Pending'}
+                                </span>
+                              </div>
+                            )}
+                          </>
+                        )}
                         {selectedUserDetail.user?.guestConvertedAt && (
                           <div className="flex justify-between py-1">
                             <span className="text-[#C7A5A8]">Converted From Guest:</span>

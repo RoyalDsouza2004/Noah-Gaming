@@ -1,8 +1,12 @@
 import { Resend } from 'resend';
 import EmailLog from '../models/EmailLog.js';
+import MarketingSuppression from '../models/MarketingSuppression.js';
+import User from '../models/User.js';
 import * as templates from '../utils/emailTemplates.js';
 import { generateReceipt } from '../utils/receiptGenerator.js';
 import { generatePdfReceipt } from './pdfReceipt.service.js';
+import { createUnsubscribeToken } from '../utils/unsubscribeToken.js';
+import { getFrontendUrl } from '../utils/url.js';
 
 let resendClient = null;
 
@@ -33,15 +37,51 @@ export async function sendEmail({
   html,
   text,
   emailType,
+  category = 'TRANSACTIONAL',
   relatedId = {},
   eventKey = null,
   attachments = [],
+  headers = {},
   metadata = {},
 }) {
   const recipient = (Array.isArray(to) ? to[0] : to)?.trim()?.toLowerCase();
   if (!recipient) {
     console.warn('[Email Service] Skipped sending: No recipient specified.');
     return { success: false, reason: 'NO_RECIPIENT' };
+  }
+
+  let finalHtml = html;
+  let finalText = text;
+  const finalHeaders = { ...headers };
+
+  // CAN-SPAM Compliance: Only MARKETING emails are subject to suppression & require List-Unsubscribe.
+  // Transactional emails (OTPs, receipts, booking confirmations, security alerts) are NEVER blocked.
+  if (category === 'MARKETING') {
+    const [suppressedDoc, userDoc] = await Promise.all([
+      MarketingSuppression.findOne({ email: recipient, suppressed: true }),
+      User.findOne({ email: recipient }).select('marketingOptIn'),
+    ]);
+
+    if (suppressedDoc || (userDoc && userDoc.marketingOptIn !== true)) {
+      console.log(`[Email Service] Blocked MARKETING email to unsubscribed/non-opted-in recipient: ${recipient}`);
+      return { success: false, suppressed: true, reason: 'UNSUBSCRIBED_OR_NOT_OPTED_IN' };
+    }
+
+    const unsubToken = createUnsubscribeToken(recipient);
+    const frontendUrl = getFrontendUrl();
+    const backendBase = (process.env.BACKEND_PUBLIC_URL || process.env.API_PUBLIC_URL || frontendUrl).replace(/\/+$/, '');
+    const webUnsubUrl = `${frontendUrl}/unsubscribe?token=${encodeURIComponent(unsubToken)}`;
+    const oneClickApiUrl = `${backendBase}/api/compliance/unsubscribe?token=${encodeURIComponent(unsubToken)}`;
+
+    finalHeaders['List-Unsubscribe'] = `<${oneClickApiUrl}>, <${webUnsubUrl}>`;
+    finalHeaders['List-Unsubscribe-Post'] = 'List-Unsubscribe=One-Click';
+
+    const unsubHtmlBlock = `<div style="margin-top:24px;padding-top:16px;border-top:1px solid #332028;text-align:center;font-size:12px;color:#a89598;">
+      You are receiving this promotional email from NOAH GAMING because you opted in.<br/>
+      <a href="${webUnsubUrl}" style="color:#F5B942;text-decoration:underline;">Unsubscribe from marketing emails</a>
+    </div>`;
+    finalHtml = finalHtml ? `${finalHtml}${unsubHtmlBlock}` : unsubHtmlBlock;
+    finalText = `${finalText || ''}\n\n---\nUnsubscribe from NOAH GAMING marketing emails: ${webUnsubUrl}`;
   }
 
   // 1. Deduplication check: if this event was already accepted/sent, skip
@@ -116,8 +156,9 @@ export async function sendEmail({
       from: fromAddress,
       to: [recipient],
       subject,
-      html,
-      text,
+      html: finalHtml,
+      text: finalText,
+      ...(Object.keys(finalHeaders).length > 0 ? { headers: finalHeaders } : {}),
       ...(replyTo ? { reply_to: replyTo } : {}),
       ...(formattedAttachments.length > 0 ? { attachments: formattedAttachments } : {}),
     });
@@ -614,5 +655,76 @@ export async function retryEmail(logId) {
     text: `Retrying email: ${log.subject}`,
     emailType: log.emailType,
     relatedId: log.relatedId,
+  });
+}
+
+/**
+ * Sends a promotional/marketing email with CAN-SPAM suppression enforcement and List-Unsubscribe headers.
+ */
+export async function sendMarketingEmail({
+  to,
+  subject,
+  html,
+  text,
+  emailType = 'MARKETING_PROMO',
+  relatedId = {},
+  eventKey = null,
+  metadata = {},
+}) {
+  return sendEmail({
+    to,
+    subject,
+    html,
+    text,
+    emailType,
+    category: 'MARKETING',
+    relatedId,
+    eventKey,
+    metadata,
+  });
+}
+
+/**
+ * Sends a transactional parental/legal guardian consent notice for under-18 registration.
+ */
+export async function sendParentalConsentRequestEmail({
+  parentEmail,
+  parentName,
+  minorName,
+  consentToken,
+  providerConfigured = false,
+}) {
+  const frontendUrl = getFrontendUrl();
+  const reviewUrl = `${frontendUrl}/parental-consent?token=${encodeURIComponent(consentToken)}`;
+  const subject = `Action Required: Parental Consent Request for ${minorName} | NOAH GAMING`;
+  const statusLine = providerConfigured
+    ? 'Please complete guardian verification using the secure link below.'
+    : 'Note: Automated external DPDP adult identity verification is currently not configured on this server. Your child’s account remains strictly pending and inactive until verifiable guardian consent is completed.';
+
+  const html = templates.wrapInNoahLayout({
+    title: 'Parental / Legal Guardian Consent',
+    previewText: `Consent request for ${minorName}'s NOAH GAMING registration`,
+    contentHtml: `
+      <p>Hello ${parentName},</p>
+      <p><strong>${minorName}</strong> has submitted a registration request for a NOAH GAMING account and listed you as their Parent / Legal Guardian.</p>
+      <p>${statusLine}</p>
+      <p style="margin:20px 0;text-align:center;">
+        <a href="${reviewUrl}" style="display:inline-block;padding:12px 22px;background:#851B2B;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:bold;">
+          Review or Withdraw Consent
+        </a>
+      </p>
+      <p style="font-size:12px;color:#c7a5a8;">If you did not authorize this registration, you can use the link above to withdraw/reject consent immediately.</p>
+    `,
+  });
+
+  const text = `Hello ${parentName},\n\n${minorName} submitted a NOAH GAMING registration listing you as Parent/Legal Guardian.\n${statusLine}\nReview or withdraw consent: ${reviewUrl}`;
+
+  return sendEmail({
+    to: parentEmail,
+    subject,
+    html,
+    text,
+    emailType: 'PARENTAL_CONSENT_REQUEST',
+    category: 'TRANSACTIONAL',
   });
 }

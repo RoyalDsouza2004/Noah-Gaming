@@ -29,6 +29,7 @@ import {
   EyeOff,
   Search,
   AlertTriangle,
+  Calendar,
 } from 'lucide-react';
 
 export const AuthModal = () => {
@@ -103,6 +104,26 @@ export const AuthModal = () => {
   const [registerPhone, setRegisterPhone] = useState('');
   const [registerPassword, setRegisterPassword] = useState('');
   const [showRegisterPassword, setShowRegisterPassword] = useState(false);
+  const [registerDob, setRegisterDob] = useState('');
+  const [parentName, setParentName] = useState('');
+  const [parentEmail, setParentEmail] = useState('');
+  const [parentRelationship, setParentRelationship] = useState('PARENT');
+  const [marketingOptIn, setMarketingOptIn] = useState(false);
+  const [parentalConsentNotice, setParentalConsentNotice] = useState(null);
+
+  const todayIsoDate = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+
+  const calculatedRegisterAge = React.useMemo(() => {
+    if (!registerDob || !/^\d{4}-\d{2}-\d{2}$/.test(registerDob)) return null;
+    const [by, bm, bd] = registerDob.split('-').map(Number);
+    const [ty, tm, td] = todayIsoDate.split('-').map(Number);
+    if (by > ty || (by === ty && bm > tm) || (by === ty && bm === tm && bd > td)) return -1;
+    let age = ty - by;
+    if (tm < bm || (tm === bm && td < bd)) age -= 1;
+    return age;
+  }, [registerDob, todayIsoDate]);
+
+  const isMinorApplicant = calculatedRegisterAge !== null && calculatedRegisterAge >= 0 && calculatedRegisterAge < 18;
 
   // Conversion state (Guest to Registered)
   const [conversionData, setConversionData] = useState(null);
@@ -399,6 +420,28 @@ export const AuthModal = () => {
   const handleRegisterSubmit = async (e) => {
     e.preventDefault();
     setErrorMessage('');
+    setParentalConsentNotice(null);
+
+    if (!registerDob || calculatedRegisterAge === null || calculatedRegisterAge < 0 || calculatedRegisterAge > 120) {
+      setErrorMessage('Please enter a valid Date of Birth (future dates are not allowed).');
+      return;
+    }
+
+    if (isMinorApplicant) {
+      if (!parentName.trim() || parentName.trim().length < 2) {
+        setErrorMessage('Please enter your Parent / Legal Guardian full name.');
+        return;
+      }
+      if (!parentEmail.trim()) {
+        setErrorMessage('Please enter your Parent / Legal Guardian email address.');
+        return;
+      }
+      if (parentEmail.trim().toLowerCase() === registerEmail.trim().toLowerCase()) {
+        setErrorMessage('Parent / Legal Guardian email must be different from your own email.');
+        return;
+      }
+    }
+
     setLoading(true);
 
     const result = await register({
@@ -406,8 +449,26 @@ export const AuthModal = () => {
       email: registerEmail,
       phone: registerPhone,
       password: registerPassword,
+      dateOfBirth: registerDob,
+      ...(isMinorApplicant
+        ? {
+            parentName: parentName.trim(),
+            parentEmail: parentEmail.trim().toLowerCase(),
+            parentRelationship,
+          }
+        : { marketingOptIn }),
     });
     setLoading(false);
+
+    if (result.requiresParentalConsent) {
+      setParentalConsentNotice({
+        message: result.message,
+        providerConfigured: result.providerConfigured,
+        maskedParentEmail: result.data?.maskedParentEmail,
+      });
+      showToast.info('Registration saved as Pending Parental Consent.');
+      return;
+    }
 
     if (result.requiresOtpVerification) {
       setOtpCode('');
@@ -1191,6 +1252,32 @@ export const AuthModal = () => {
 
         {/* ---------------- 3. REGISTER TAB ---------------- */}
         {authModalTab === 'register' && (
+          parentalConsentNotice ? (
+            <div className="space-y-4 p-4 rounded-xl bg-amber-500/10 border border-amber-500/40 text-xs text-amber-100">
+              <div className="flex items-start gap-2.5">
+                <ShieldCheck className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+                <div className="space-y-1.5">
+                  <h3 className="font-bold text-sm text-white">Parental / Legal Guardian Consent Pending</h3>
+                  <p className="leading-relaxed text-amber-100/90">{parentalConsentNotice.message}</p>
+                  {parentalConsentNotice.maskedParentEmail && (
+                    <p className="text-[11px] font-mono text-amber-300">
+                      Guardian notified: {parentalConsentNotice.maskedParentEmail}
+                    </p>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setParentalConsentNotice(null);
+                  setAuthModalTab('login');
+                }}
+                className="w-full py-2.5 rounded-xl bg-[#851B2B] hover:bg-[#6E1623] text-white font-bold text-xs"
+              >
+                Return to Sign In
+              </button>
+            </div>
+          ) : (
           <form onSubmit={handleRegisterSubmit} className="space-y-3.5">
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wider text-[#C7A5A8] mb-1">
@@ -1270,15 +1357,116 @@ export const AuthModal = () => {
               </div>
             </div>
 
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-xs font-semibold uppercase tracking-wider text-[#C7A5A8]">
+                  Date of Birth
+                </label>
+                {calculatedRegisterAge !== null && calculatedRegisterAge >= 0 && (
+                  <span
+                    className={`text-[11px] font-mono font-bold px-2 py-0.5 rounded-full ${
+                      isMinorApplicant
+                        ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                        : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                    }`}
+                  >
+                    Age: {calculatedRegisterAge} yrs {isMinorApplicant ? '• Under 18' : '• 18+'}
+                  </span>
+                )}
+              </div>
+              <div className="relative">
+                <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#C7A5A8]" />
+                <input
+                  type="date"
+                  required
+                  min="1900-01-01"
+                  max={todayIsoDate}
+                  value={registerDob}
+                  onChange={(e) => setRegisterDob(e.target.value)}
+                  className="w-full pl-9 pr-4 py-2 bg-[#171014] border border-[#49202C] rounded-xl text-sm text-[#FFF4E8] focus:outline-none focus:border-[#851B2B]"
+                />
+              </div>
+              {calculatedRegisterAge === -1 && (
+                <p className="text-[11px] text-[#F06A76] mt-1">Date of Birth cannot be in the future.</p>
+              )}
+            </div>
+
+            {isMinorApplicant && (
+              <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/35 space-y-2.5">
+                <div className="flex items-start gap-2 text-[11px] text-amber-200">
+                  <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                  <span>
+                    Users under 18 require verifiable Parent / Legal Guardian consent under Indian DPDP rules. Your account will stay pending and inactive until guardian verification is completed.
+                  </span>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#C7A5A8] mb-1">
+                    Parent / Legal Guardian Full Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Guardian full name"
+                    value={parentName}
+                    onChange={(e) => setParentName(e.target.value)}
+                    className="w-full px-3 py-2 bg-[#171014] border border-[#49202C] rounded-lg text-xs text-[#FFF4E8] focus:outline-none focus:border-[#851B2B]"
+                  />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#C7A5A8] mb-1">
+                      Guardian Email *
+                    </label>
+                    <input
+                      type="email"
+                      required
+                      placeholder="parent@example.com"
+                      value={parentEmail}
+                      onChange={(e) => setParentEmail(e.target.value)}
+                      className="w-full px-3 py-2 bg-[#171014] border border-[#49202C] rounded-lg text-xs text-[#FFF4E8] focus:outline-none focus:border-[#851B2B]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#C7A5A8] mb-1">
+                      Relationship
+                    </label>
+                    <select
+                      value={parentRelationship}
+                      onChange={(e) => setParentRelationship(e.target.value)}
+                      className="w-full px-3 py-2 bg-[#171014] border border-[#49202C] rounded-lg text-xs text-[#FFF4E8] focus:outline-none focus:border-[#851B2B]"
+                    >
+                      <option value="PARENT">Parent</option>
+                      <option value="LEGAL_GUARDIAN">Legal Guardian</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {!isMinorApplicant && (
+              <label className="flex items-start gap-2.5 p-2.5 rounded-xl bg-[#171014] border border-[#49202C] cursor-pointer text-[11px] text-[#C7A5A8]">
+                <input
+                  type="checkbox"
+                  checked={marketingOptIn}
+                  onChange={(e) => setMarketingOptIn(e.target.checked)}
+                  className="mt-0.5 h-3.5 w-3.5 accent-[#851B2B] shrink-0"
+                />
+                <span>
+                  Send me occasional NOAH GAMING tournament updates and offers (optional). You can unsubscribe anytime.
+                </span>
+              </label>
+            )}
+
             <button
               type="submit"
               disabled={loading}
               className="w-full py-2.5 px-4 bg-[#851B2B] hover:bg-[#6E1623] active:bg-[#5E121E] text-white font-bold rounded-xl shadow-lg shadow-[#851B2B]/25 transition-all font-heading flex items-center justify-center gap-2 disabled:opacity-50 mt-2"
             >
-              {loading ? 'Creating Account...' : 'Complete Registration'}
+              {loading ? 'Creating Account...' : isMinorApplicant ? 'Submit for Parental Consent' : 'Complete Registration'}
               <ArrowRight className="w-4 h-4" />
             </button>
           </form>
+          )
         )}
 
         {/* ---------------- 4. GUEST CONVERSION / CLAIM YOUR PROFILE VIEW ---------------- */}

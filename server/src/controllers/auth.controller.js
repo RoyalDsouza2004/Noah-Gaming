@@ -5,6 +5,8 @@ import AdminAssistanceRequest from '../models/AdminAssistanceRequest.js';
 import OtpAuditLog from '../models/OtpAuditLog.js';
 import ActivityLog from '../models/ActivityLog.js';
 import TrustedDevice from '../models/TrustedDevice.js';
+import ParentalConsent from '../models/ParentalConsent.js';
+import ConsentRecord from '../models/ConsentRecord.js';
 import {
   getTrustedDeviceTokenFromRequest,
   validateAndRotateTrustedDevice,
@@ -18,7 +20,9 @@ import {
   sendPasswordResetEmail,
   sendPasswordResetConfirmationEmail,
   sendOtpEmail,
+  sendParentalConsentRequestEmail,
 } from '../services/email.service.js';
+import { parseAndValidateDob, calculateAgeFromDob } from '../utils/ageVerification.js';
 import { getFrontendUrl, getPasswordResetUrl } from '../utils/url.js';
 import {
   normalizePhone,
@@ -45,9 +49,58 @@ function maskPhone(phone) {
 // Register Customer
 export const register = async (req, res) => {
   try {
-    const { name, email, phone, password } = req.body;
+    const {
+      name,
+      email,
+      phone,
+      password,
+      dateOfBirth,
+      parentName,
+      parentEmail,
+      parentRelationship = 'PARENT',
+      marketingOptIn = false,
+    } = req.body;
     const cleanPhone = phone ? phone.trim().replace(/\D/g, '') : '';
     const cleanEmail = email ? email.toLowerCase().trim() : '';
+
+    // Server-side Date of Birth & Age Verification (never trust client-computed age)
+    const dobCheck = parseAndValidateDob(dateOfBirth);
+    if (!dobCheck.valid) {
+      return res.status(400).json({
+        success: false,
+        message: dobCheck.error,
+      });
+    }
+
+    const isMinor = dobCheck.isMinor;
+    const cleanParentName = parentName ? String(parentName).trim() : '';
+    const cleanParentEmail = parentEmail ? String(parentEmail).trim().toLowerCase() : '';
+    const cleanRelationship =
+      String(parentRelationship).toUpperCase() === 'LEGAL_GUARDIAN' ? 'LEGAL_GUARDIAN' : 'PARENT';
+
+    if (isMinor) {
+      if (!cleanParentName || cleanParentName.length < 2) {
+        return res.status(400).json({
+          success: false,
+          requiresParentalConsent: true,
+          message: 'Users under 18 require Parent / Legal Guardian full name for DPDP consent verification.',
+        });
+      }
+      if (!cleanParentEmail || !isValidEmail(cleanParentEmail)) {
+        return res.status(400).json({
+          success: false,
+          requiresParentalConsent: true,
+          message: 'Please provide a valid Parent / Legal Guardian email address.',
+        });
+      }
+      if (cleanParentEmail === cleanEmail) {
+        return res.status(400).json({
+          success: false,
+          requiresParentalConsent: true,
+          message: 'Parent / Legal Guardian email must be different from the minor applicant email.',
+        });
+      }
+    }
 
     // Check if phone already exists
     if (cleanPhone) {
@@ -245,20 +298,124 @@ export const register = async (req, res) => {
       }
     }
 
+    const isAdultMarketingOptIn = !isMinor && (marketingOptIn === true || marketingOptIn === 'true');
     const user = new User({
       name: name.trim(),
       email: cleanEmail,
       phone: cleanPhone,
       password,
+      dateOfBirth: dobCheck.dateOfBirth,
+      ageVerification: {
+        status: isMinor ? 'MINOR_PENDING_CONSENT' : 'ADULT_VERIFIED',
+        verifiedAt: isMinor ? null : new Date(),
+        method: isMinor ? 'NONE' : 'DOB_SELF_DECLARED',
+      },
+      marketingOptIn: isAdultMarketingOptIn,
+      marketingOptInUpdatedAt: isAdultMarketingOptIn ? new Date() : null,
       role: ROLES.CUSTOMER,
       accountType: 'REGISTERED',
-      accountStatus: 'PENDING_VERIFICATION',
+      accountStatus: isMinor ? 'PENDING_PARENTAL_CONSENT' : 'PENDING_VERIFICATION',
       isGuest: false,
+      isActive: !isMinor,
       isEmailVerified: false,
       emailVerificationMethod: 'none',
     });
 
     await user.save();
+
+    if (isAdultMarketingOptIn) {
+      await ConsentRecord.create({
+        consentType: 'MARKETING_EMAIL',
+        userId: user._id,
+        marketingConsent: true,
+        action: 'GRANTED',
+        source: 'REGISTRATION_OPT_IN',
+      });
+    }
+
+    if (isMinor) {
+      const providerName = process.env.DPDP_PARENTAL_VERIFICATION_PROVIDER?.trim() || 'NOT_CONFIGURED';
+      const providerConfigured = providerName !== 'NOT_CONFIGURED';
+      const rawConsentToken = ParentalConsent.generateConsentToken();
+      const consentTokenHash = ParentalConsent.hashConsentToken(rawConsentToken);
+      const consentTokenExpiresAt = new Date(Date.now() + 48 * 60 * 60 * 1000);
+
+      await ParentalConsent.findOneAndUpdate(
+        { userId: user._id },
+        {
+          $set: {
+            userId: user._id,
+            minorName: user.name,
+            minorEmail: user.email,
+            parentName: cleanParentName,
+            parentEmail: cleanParentEmail,
+            relationship: cleanRelationship,
+            status: providerConfigured ? 'PENDING_VERIFICATION' : 'PENDING_PROVIDER',
+            verificationMethod: providerConfigured ? 'EXTERNAL_DPDP_PROVIDER' : 'NONE',
+            providerName,
+            consentTokenHash,
+            consentTokenExpiresAt,
+          },
+          $push: {
+            auditTrail: {
+              action: 'MINOR_REGISTRATION_SUBMITTED',
+              actorRole: 'customer',
+              timestamp: new Date(),
+              note: providerConfigured
+                ? `Awaiting verifiable guardian consent via ${providerName}`
+                : 'Awaiting DPDP-compliant external guardian verification provider configuration',
+            },
+          },
+        },
+        { upsert: true, new: true }
+      );
+
+      await ConsentRecord.create({
+        consentType: 'PARENTAL_CONSENT',
+        userId: user._id,
+        action: 'UPDATED',
+        source: 'MINOR_REGISTRATION',
+      });
+
+      await ActivityLog.create({
+        userId: user._id,
+        userName: user.name,
+        userRole: user.role,
+        action: 'MINOR_REGISTRATION_PENDING_PARENTAL_CONSENT',
+        category: 'COMPLIANCE',
+        details: {
+          parentEmail: cleanParentEmail,
+          relationship: cleanRelationship,
+          providerConfigured,
+          providerName,
+        },
+        ipAddress: req.ip || '127.0.0.1',
+      });
+
+      sendParentalConsentRequestEmail({
+        parentEmail: cleanParentEmail,
+        parentName: cleanParentName,
+        minorName: user.name,
+        consentToken: rawConsentToken,
+        providerConfigured,
+      }).catch((err) => console.error('[Parental Consent Email Error]:', err.message));
+
+      return res.status(202).json({
+        success: true,
+        requiresParentalConsent: true,
+        providerConfigured,
+        message: providerConfigured
+          ? `Parental/legal guardian consent request sent to ${maskEmail(cleanParentEmail)}. Account remains inactive until verified.`
+          : `Account saved in pending parental-consent state. Under Indian DPDP rules, an ordinary checkbox or email OTP is not sufficient to verify adult guardian identity, and no external DPDP guardian verification provider is currently configured. Your parent/guardian (${maskEmail(cleanParentEmail)}) has been sent a review/withdrawal link, and the account remains inactive until verifiable guardian consent is completed.`,
+        data: {
+          accountStatus: 'PENDING_PARENTAL_CONSENT',
+          maskedParentEmail: maskEmail(cleanParentEmail),
+          providerConfigured,
+          providerName,
+        },
+      });
+    }
+
     return dispatchRegistrationChallenge(user, req, res);
   } catch (err) {
     console.error('Registration Error:', err);
@@ -378,6 +535,14 @@ export const login = async (req, res) => {
       return res.status(401).json({
         success: false,
         message: 'Invalid credentials. Please verify your email/phone and password.',
+      });
+    }
+
+    if (user.accountStatus === 'PENDING_PARENTAL_CONSENT') {
+      return res.status(403).json({
+        success: false,
+        requiresParentalConsent: true,
+        message: 'This account is pending verifiable parental/legal guardian consent and cannot be accessed yet.',
       });
     }
 
@@ -975,9 +1140,22 @@ export const verifyRegistrationOtp = async (req, res) => {
     record.authMethod = 'email_otp';
     await record.save();
 
-    const user = await User.findById(record.userId);
+    const user = await User.findById(record.userId).select('+dateOfBirth');
     if (!user) {
       return res.status(404).json({ success: false, message: 'User account not found.' });
+    }
+
+    const minorAge = user.dateOfBirth ? calculateAgeFromDob(user.dateOfBirth) : null;
+    if (
+      user.accountStatus === 'PENDING_PARENTAL_CONSENT' ||
+      user.ageVerification?.status === 'MINOR_PENDING_CONSENT' ||
+      (minorAge !== null && minorAge < 18 && user.ageVerification?.status !== 'MINOR_CONSENT_VERIFIED')
+    ) {
+      return res.status(403).json({
+        success: false,
+        requiresParentalConsent: true,
+        message: 'Account requires verified parental/legal guardian consent before activation.',
+      });
     }
 
     user.accountStatus = 'ACTIVE';
@@ -1327,9 +1505,22 @@ export const completeOtpAssistance = async (req, res) => {
       { status: 'CONSUMED' }
     ).catch(() => {});
 
-    const user = await User.findById(record.userId);
+    const user = await User.findById(record.userId).select('+dateOfBirth');
     if (!user) {
       return res.status(404).json({ success: false, message: 'User account not found.' });
+    }
+
+    const minorAge = user.dateOfBirth ? calculateAgeFromDob(user.dateOfBirth) : null;
+    if (
+      user.accountStatus === 'PENDING_PARENTAL_CONSENT' ||
+      user.ageVerification?.status === 'MINOR_PENDING_CONSENT' ||
+      (minorAge !== null && minorAge < 18 && user.ageVerification?.status !== 'MINOR_CONSENT_VERIFIED')
+    ) {
+      return res.status(403).json({
+        success: false,
+        requiresParentalConsent: true,
+        message: 'Account requires verified parental/legal guardian consent before activation.',
+      });
     }
 
     if (record.purpose === 'REGISTRATION') {

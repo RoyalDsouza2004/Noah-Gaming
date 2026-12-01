@@ -65,10 +65,32 @@ const userSchema = new mongoose.Schema(
     },
     accountStatus: {
       type: String,
-      enum: ['ACTIVE', 'INACTIVE', 'SUSPENDED', 'DEACTIVATED', 'PENDING_VERIFICATION'],
+      enum: ['ACTIVE', 'INACTIVE', 'SUSPENDED', 'DEACTIVATED', 'PENDING_VERIFICATION', 'PENDING_PARENTAL_CONSENT'],
       default: 'ACTIVE',
       index: true,
       set: (v) => v ? v.toUpperCase() : 'ACTIVE',
+    },
+    dateOfBirth: {
+      type: Date,
+      default: null,
+      select: false, // Never expose DOB in standard queries or public/customer responses
+    },
+    ageVerification: {
+      status: {
+        type: String,
+        enum: ['UNVERIFIED', 'ADULT_VERIFIED', 'MINOR_PENDING_CONSENT', 'MINOR_CONSENT_VERIFIED', 'CONSENT_WITHDRAWN'],
+        default: 'UNVERIFIED',
+      },
+      verifiedAt: { type: Date, default: null },
+      method: { type: String, default: '' },
+    },
+    marketingOptIn: {
+      type: Boolean,
+      default: false,
+    },
+    marketingOptInUpdatedAt: {
+      type: Date,
+      default: null,
     },
     isEmailVerified: {
       type: Boolean,
@@ -246,6 +268,7 @@ userSchema.methods.createPasswordResetToken = function () {
 userSchema.methods.toSafeObject = function () {
   const obj = this.toObject();
   delete obj.password;
+  delete obj.dateOfBirth;
   delete obj.conversionOtp;
   delete obj.passwordResetOtp;
   delete obj.passwordResetToken;

@@ -29,6 +29,7 @@ import adminAssistanceRoutes from './routes/adminAssistance.routes.js';
 import pushNotificationRoutes from './routes/pushNotification.routes.js';
 import cloudinaryRoutes from './routes/cloudinary.routes.js';
 import scheduleRoutes from './routes/schedule.routes.js';
+import complianceRoutes from './routes/compliance.routes.js';
 import { getAdminNotifications } from './controllers/adminAutomation.controller.js';
 import { authenticate } from './middlewares/auth.js';
 import { requireAdmin } from './middlewares/rbac.js';
@@ -138,6 +139,7 @@ app.use('/api/admin/email', adminEmailRoutes);
 app.use('/api/admin/otp', adminOtpRoutes);
 app.use('/api/admin/assistance', adminAssistanceRoutes);
 app.use('/api/cloudinary', cloudinaryRoutes);
+app.use('/api/compliance', complianceRoutes);
 app.use('/api/schedule', scheduleRoutes);
 
 // Root route

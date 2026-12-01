@@ -130,9 +130,13 @@ export const Footer = () => {
                 </span>
               </li>
               <li>
-                <span className="text-slate-500 hover:text-slate-900 dark:text-[#C7A5A8]/80 dark:hover:text-[#FFF4E8] transition-colors cursor-pointer">
-                  Privacy Policy & Terms
-                </span>
+                <button
+                  type="button"
+                  onClick={() => window.dispatchEvent(new CustomEvent('open-privacy-policy'))}
+                  className="text-slate-500 hover:text-slate-900 dark:text-[#C7A5A8]/80 dark:hover:text-[#FFF4E8] transition-colors cursor-pointer text-left"
+                >
+                  Privacy Policy &amp; Terms
+                </button>
               </li>
             </ul>
           </div>
