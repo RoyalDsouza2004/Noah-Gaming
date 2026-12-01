@@ -356,14 +356,14 @@ export const Sidebar = ({
           <button
             type="button"
             onClick={triggerInstall}
-            className="w-full h-9 px-3 rounded-xl border border-[#49202C] bg-[#260D17] hover:bg-[#381322] text-xs font-semibold text-[#C7A5A8] hover:text-[#FFF4E8] transition-all flex items-center justify-between shadow-sm group active:scale-[0.98]"
+            className="w-full h-9 px-3 rounded-xl border border-slate-200 dark:border-[#49202C] bg-slate-50 dark:bg-[#260D17] hover:bg-slate-100 dark:hover:bg-[#381322] text-xs font-semibold text-slate-800 dark:text-[#C7A5A8] hover:text-slate-950 dark:hover:text-[#FFF4E8] transition-all flex items-center justify-between shadow-sm group active:scale-[0.98]"
             title="Install NOAH GAMING App to Desktop or Tablet"
           >
             <div className="flex items-center gap-2">
-              <Download className="w-4 h-4 text-[#D7FF00] group-hover:scale-110 transition-transform" />
+              <Download className="w-4 h-4 text-[#851B2B] dark:text-[#D7FF00] group-hover:scale-110 transition-transform" />
               <span>Install App</span>
             </div>
-            <span className="text-[10px] font-bold text-[#D7FF00] bg-[#D7FF00]/10 border border-[#D7FF00]/20 px-1.5 py-0.5 rounded">
+            <span className="text-[10px] font-bold text-[#851B2B] dark:text-[#D7FF00] bg-rose-50 dark:bg-[#D7FF00]/10 border border-rose-200 dark:border-[#D7FF00]/20 px-1.5 py-0.5 rounded">
               APP
             </span>
           </button>
