@@ -5,11 +5,17 @@ import MembershipUsage from '../models/MembershipUsage.js';
 import MembershipSubscription from '../models/MembershipSubscription.js';
 import Notification from '../models/Notification.js';
 import ActivityLog from '../models/ActivityLog.js';
+import TrustedDevice from '../models/TrustedDevice.js';
 import bcrypt from 'bcryptjs';
 import { formatISTDate } from '../utils/timeSlots.js';
 import * as notificationService from '../services/notification.service.js';
 import * as sessionService from '../services/session.service.js';
 import { getValidPaymentBookingFilter } from '../services/revenue.service.js';
+import {
+  getTrustedDeviceTokenFromRequest,
+  clearTrustedDeviceCookie,
+  revokeAllTrustedDevicesForUser,
+} from '../services/trustedDevice.service.js';
 import { deleteCloudinaryAsset } from '../services/cloudinary.service.js';
 import { sendPasswordResetConfirmationEmail } from '../services/email.service.js';
 
@@ -219,6 +225,9 @@ export const changePassword = async (req, res) => {
 
     user.password = newPassword;
     await user.save();
+
+    await revokeAllTrustedDevicesForUser(user._id, 'PASSWORD_CHANGED');
+    clearTrustedDeviceCookie(req, res);
 
     await ActivityLog.create({
       userId: user._id,
@@ -614,5 +623,151 @@ export const markAllNotificationsRead = async (req, res) => {
     res.status(200).json({ success: true, message: 'All notifications marked as read', data: result });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+/**
+ * GET /api/users/trusted-devices
+ * Lists active (non-revoked, non-expired) trusted devices for the authenticated customer.
+ * Never exposes raw tokens or token hashes.
+ */
+export const getTrustedDevices = async (req, res) => {
+  try {
+    if (req.user.role !== 'customer') {
+      return res.status(403).json({
+        success: false,
+        message: 'Trusted devices are only available for customer accounts.',
+      });
+    }
+
+    const rawToken = getTrustedDeviceTokenFromRequest(req);
+    const currentHash = rawToken ? TrustedDevice.hashToken(rawToken) : null;
+
+    const devices = await TrustedDevice.find({
+      user: req.user._id,
+      revoked: false,
+      expiresAt: { $gt: new Date() },
+    })
+      .select('+tokenHash')
+      .sort({ lastUsedAt: -1, trustedAt: -1 });
+
+    const safeDevices = devices.map((d) => ({
+      id: d._id,
+      deviceName: d.deviceName,
+      browser: d.browser,
+      os: d.os,
+      deviceType: d.deviceType,
+      trustedAt: d.trustedAt,
+      lastUsedAt: d.lastUsedAt,
+      expiresAt: d.expiresAt,
+      isCurrentDevice: Boolean(
+        currentHash && TrustedDevice.compareTokenHashes(d.tokenHash, currentHash)
+      ),
+    }));
+
+    return res.status(200).json({
+      success: true,
+      data: { devices: safeDevices },
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+/**
+ * DELETE /api/users/trusted-devices/:id
+ * Revokes a single trusted device for the authenticated customer.
+ * Clears the cookie if the revoked device is the current browser.
+ */
+export const revokeTrustedDevice = async (req, res) => {
+  try {
+    if (req.user.role !== 'customer') {
+      return res.status(403).json({
+        success: false,
+        message: 'Trusted devices are only available for customer accounts.',
+      });
+    }
+
+    const device = await TrustedDevice.findOne({
+      _id: req.params.id,
+      user: req.user._id,
+      revoked: false,
+    }).select('+tokenHash');
+
+    if (!device) {
+      return res.status(404).json({
+        success: false,
+        message: 'Trusted device not found or already revoked.',
+      });
+    }
+
+    const rawToken = getTrustedDeviceTokenFromRequest(req);
+    const currentHash = rawToken ? TrustedDevice.hashToken(rawToken) : null;
+    const isCurrent = Boolean(
+      currentHash && TrustedDevice.compareTokenHashes(device.tokenHash, currentHash)
+    );
+
+    device.revoked = true;
+    device.revokedAt = new Date();
+    device.revokedReason = 'USER_REVOKED';
+    await device.save();
+
+    if (isCurrent) {
+      clearTrustedDeviceCookie(req, res);
+    }
+
+    await ActivityLog.create({
+      userId: req.user._id,
+      userName: req.user.name,
+      userRole: req.user.role,
+      action: 'TRUSTED_DEVICE_REVOKED',
+      category: 'AUTH',
+      details: { deviceId: device._id, deviceName: device.deviceName, isCurrent },
+      ipAddress: req.ip || '127.0.0.1',
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: 'Trusted device removed. OTP will be required on next login from that device.',
+      data: { clearedCurrentCookie: isCurrent },
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+/**
+ * DELETE /api/users/trusted-devices
+ * Revokes all trusted devices for the authenticated customer and clears current cookie.
+ */
+export const revokeAllTrustedDevices = async (req, res) => {
+  try {
+    if (req.user.role !== 'customer') {
+      return res.status(403).json({
+        success: false,
+        message: 'Trusted devices are only available for customer accounts.',
+      });
+    }
+
+    const count = await revokeAllTrustedDevicesForUser(req.user._id, 'USER_REVOKED_ALL');
+    clearTrustedDeviceCookie(req, res);
+
+    await ActivityLog.create({
+      userId: req.user._id,
+      userName: req.user.name,
+      userRole: req.user.role,
+      action: 'ALL_TRUSTED_DEVICES_REVOKED',
+      category: 'AUTH',
+      details: { revokedCount: count },
+      ipAddress: req.ip || '127.0.0.1',
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: `Removed ${count} trusted device(s). OTP will be required on your next login.`,
+      data: { revokedCount: count },
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
   }
 };

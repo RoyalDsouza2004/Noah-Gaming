@@ -9,6 +9,8 @@ import MembershipUsage from '../models/MembershipUsage.js';
 import MembershipSubscription from '../models/MembershipSubscription.js';
 import MembershipPlan from '../models/MembershipPlan.js';
 import ActivityLog from '../models/ActivityLog.js';
+import TrustedDevice from '../models/TrustedDevice.js';
+import { revokeAllTrustedDevicesForUser } from '../services/trustedDevice.service.js';
 import { ROLES } from '../config/constants.js';
 import { isUserPrimaryAdmin } from '../middlewares/rbac.js';
 import {
@@ -453,6 +455,9 @@ export const updateUserDetails = async (req, res) => {
         changes.accountStatus = { from: user.accountStatus, to: upperStatus };
         user.accountStatus = upperStatus;
         user.isActive = upperStatus === 'ACTIVE';
+        if (upperStatus !== 'ACTIVE') {
+          await revokeAllTrustedDevicesForUser(user._id, `ACCOUNT_${upperStatus}`);
+        }
       }
     }
 
@@ -1424,7 +1429,8 @@ export const deleteUser = async (req, res) => {
       status: 'SUCCESS',
     });
 
-    // 7. Delete User document
+    // 7. Delete TrustedDevice records and User document
+    await TrustedDevice.deleteMany({ user: id });
     await User.findByIdAndDelete(id);
 
     return res.status(200).json({

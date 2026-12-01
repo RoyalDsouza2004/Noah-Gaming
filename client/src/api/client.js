@@ -89,6 +89,7 @@ export async function apiRequest(endpoint, { method = 'GET', body = null, header
   const config = {
     method,
     headers: defaultHeaders,
+    credentials: 'include',
     ...(body ? { body: typeof body === 'string' ? body : JSON.stringify(body) } : {}),
   };
 

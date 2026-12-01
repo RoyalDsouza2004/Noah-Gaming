@@ -17,6 +17,9 @@ import {
   getNotifications,
   markNotificationRead,
   markAllNotificationsRead,
+  getTrustedDevices,
+  revokeTrustedDevice,
+  revokeAllTrustedDevices,
 } from '../controllers/userProfile.controller.js';
 import { authenticate } from '../middlewares/auth.js';
 import { requireAdmin, requireStaff } from '../middlewares/rbac.js';
@@ -33,6 +36,11 @@ router.get('/gaming-history', authenticate, getGamingHistory);
 router.get('/payment-history', authenticate, getPaymentHistory);
 router.get('/payments', authenticate, getPaymentHistory);
 router.get('/dashboard', authenticate, getCustomerDashboard);
+
+// Trusted Devices Management (Customer Security Settings)
+router.get('/trusted-devices', authenticate, getTrustedDevices);
+router.delete('/trusted-devices/:id', authenticate, revokeTrustedDevice);
+router.delete('/trusted-devices', authenticate, revokeAllTrustedDevices);
 
 // In-app Notifications
 router.get('/notifications', authenticate, getNotifications);

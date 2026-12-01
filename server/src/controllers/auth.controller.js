@@ -4,6 +4,14 @@ import OtpVerification from '../models/OtpVerification.js';
 import AdminAssistanceRequest from '../models/AdminAssistanceRequest.js';
 import OtpAuditLog from '../models/OtpAuditLog.js';
 import ActivityLog from '../models/ActivityLog.js';
+import TrustedDevice from '../models/TrustedDevice.js';
+import {
+  getTrustedDeviceTokenFromRequest,
+  validateAndRotateTrustedDevice,
+  issueTrustedDevice,
+  revokeAllTrustedDevicesForUser,
+  clearTrustedDeviceCookie,
+} from '../services/trustedDevice.service.js';
 import { ROLES } from '../config/constants.js';
 import {
   sendWelcomeEmail,
@@ -349,6 +357,8 @@ async function dispatchRegistrationChallenge(user, req, res) {
 export const login = async (req, res) => {
   try {
     const { identifier, password } = req.body; // identifier can be email or phone
+    const rememberDevice =
+      req.body.rememberDevice === true || req.body.rememberDevice === 'true';
 
     if (!identifier || !password) {
       return res.status(400).json({
@@ -494,6 +504,41 @@ export const login = async (req, res) => {
       });
     }
 
+    // CUSTOMER ACCOUNTS: Check trusted device only when "Remember this device" is checked
+    if (rememberDevice && user.isActive && user.accountStatus === 'ACTIVE') {
+      const trustedDevice = await validateAndRotateTrustedDevice(req, res, user);
+      if (trustedDevice) {
+        user.lastLogin = new Date();
+        await user.save();
+
+        await ActivityLog.create({
+          userId: user._id,
+          userName: user.name,
+          userRole: user.role,
+          action: 'CUSTOMER_LOGIN_TRUSTED_DEVICE',
+          category: 'AUTH',
+          details: {
+            email: user.email,
+            deviceId: trustedDevice._id,
+            deviceName: trustedDevice.deviceName,
+          },
+          ipAddress: req.ip || '127.0.0.1',
+        });
+
+        const token = user.generateAuthToken();
+
+        return res.status(200).json({
+          success: true,
+          message: `Welcome back, ${user.name}! Signed in on recognized device.`,
+          data: {
+            token,
+            user: user.toSafeObject(),
+            trustedDeviceUsed: true,
+          },
+        });
+      }
+    }
+
     // CUSTOMER ACCOUNTS: Mandatory Two-Factor Authentication via Real Email OTP
     // 1. Invalidate any existing active LOGIN_2FA challenges for this user
     await OtpVerification.updateMany(
@@ -549,6 +594,7 @@ export const login = async (req, res) => {
       maxAttempts: 5,
       emailDeliveryStatus,
       emailDeliveryError,
+      rememberDeviceRequested: Boolean(rememberDevice),
       status: 'PENDING',
     });
 
@@ -700,7 +746,37 @@ export const verifyCustomerLogin2FA = async (req, res) => {
       ipAddress: req.ip || '127.0.0.1',
     });
 
-    // 5. Only now issue final JWT token
+    // 5. Issue trusted-device cookie if requested during login (Customers only)
+    let trustedDeviceSaved = false;
+    const shouldTrustDevice =
+      user.role === ROLES.CUSTOMER &&
+      user.isActive &&
+      user.accountStatus === 'ACTIVE' &&
+      (record.rememberDeviceRequested ||
+        req.body.rememberDevice === true ||
+        req.body.rememberDevice === 'true');
+
+    if (shouldTrustDevice) {
+      const trustedDevice = await issueTrustedDevice(req, res, user);
+      if (trustedDevice) {
+        trustedDeviceSaved = true;
+        await ActivityLog.create({
+          userId: user._id,
+          userName: user.name,
+          userRole: user.role,
+          action: 'TRUSTED_DEVICE_REGISTERED',
+          category: 'AUTH',
+          details: {
+            email: user.email,
+            deviceId: trustedDevice._id,
+            deviceName: trustedDevice.deviceName,
+          },
+          ipAddress: req.ip || '127.0.0.1',
+        });
+      }
+    }
+
+    // 6. Only now issue final JWT token
     const token = user.generateAuthToken();
 
     return res.status(200).json({
@@ -709,6 +785,7 @@ export const verifyCustomerLogin2FA = async (req, res) => {
       data: {
         token,
         user: user.toSafeObject(),
+        trustedDeviceSaved,
       },
     });
   } catch (err) {
@@ -803,6 +880,7 @@ export const resendCustomerLogin2FA = async (req, res) => {
       maxAttempts: 5,
       emailDeliveryStatus,
       emailDeliveryError,
+      rememberDeviceRequested: Boolean(record.rememberDeviceRequested),
       status: 'PENDING',
     });
 
@@ -1320,6 +1398,18 @@ export const completeOtpAssistance = async (req, res) => {
       ipAddress: req.ip || '127.0.0.1',
     });
 
+    let trustedDeviceSaved = false;
+    if (
+      record.purpose === 'LOGIN_2FA' &&
+      user.role === ROLES.CUSTOMER &&
+      user.isActive &&
+      user.accountStatus === 'ACTIVE' &&
+      record.rememberDeviceRequested
+    ) {
+      const trustedDevice = await issueTrustedDevice(req, res, user);
+      if (trustedDevice) trustedDeviceSaved = true;
+    }
+
     const token = user.generateAuthToken();
 
     return res.status(200).json({
@@ -1328,6 +1418,7 @@ export const completeOtpAssistance = async (req, res) => {
       data: {
         token,
         user: user.toSafeObject(),
+        trustedDeviceSaved,
       },
     });
   } catch (err) {
@@ -2091,6 +2182,9 @@ export const forgotPasswordVerifyOtp = async (req, res) => {
       user.password = newPassword;
       await user.save();
 
+      await revokeAllTrustedDevicesForUser(user._id, 'PASSWORD_RESET');
+      clearTrustedDeviceCookie(req, res);
+
       await ActivityLog.create({
         userId: user._id,
         userName: user.name,
@@ -2222,6 +2316,9 @@ export const resetPasswordWithEmailToken = async (req, res) => {
     user.passwordResetExpires = null;
     await user.save();
 
+    await revokeAllTrustedDevicesForUser(user._id, 'PASSWORD_RESET');
+    clearTrustedDeviceCookie(req, res);
+
     // Send confirmation email
     if (user.email) {
       sendPasswordResetConfirmationEmail({ user }).catch((err) =>
@@ -2249,4 +2346,49 @@ export const resetPasswordWithEmailToken = async (req, res) => {
     console.error('[Reset Password Token Error]', err);
     return res.status(500).json({ success: false, message: 'Failed to reset password.' });
   }
+};
+
+/**
+ * GET /api/auth/trusted-device/status
+ * Checks whether the current browser holds a valid, non-revoked, non-expired trusted-device cookie.
+ * Does NOT expose any user identity, token, or device ID.
+ */
+export const getTrustedDeviceStatus = async (req, res) => {
+  try {
+    const rawToken = getTrustedDeviceTokenFromRequest(req);
+    if (!rawToken) {
+      return res.status(200).json({
+        success: true,
+        data: { hasTrustedCookie: false },
+      });
+    }
+
+    const tokenHash = TrustedDevice.hashToken(rawToken);
+    const exists = await TrustedDevice.exists({
+      tokenHash,
+      revoked: false,
+      expiresAt: { $gt: new Date() },
+    });
+
+    return res.status(200).json({
+      success: true,
+      data: { hasTrustedCookie: Boolean(exists) },
+    });
+  } catch {
+    return res.status(200).json({
+      success: true,
+      data: { hasTrustedCookie: false },
+    });
+  }
+};
+
+/**
+ * POST /api/auth/logout
+ * Ends the current session without revoking trusted-device registration.
+ */
+export const logout = async (req, res) => {
+  return res.status(200).json({
+    success: true,
+    message: 'Logged out successfully.',
+  });
 };

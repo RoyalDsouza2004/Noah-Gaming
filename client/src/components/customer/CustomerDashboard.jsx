@@ -55,6 +55,10 @@ import {
   Check,
   LogOut,
   RotateCcw,
+  Laptop,
+  Smartphone,
+  Trash2,
+  Shield,
 } from 'lucide-react';
 import { format12HourTime, format12HourRange } from '../../utils/timeFormat.js';
 
@@ -176,19 +180,73 @@ export const CustomerDashboard = ({ onOpenBooking, onOpenMyBookings, onClose, in
   const [profileForgotMaskedEmail, setProfileForgotMaskedEmail] = useState('');
   const [profileForgotSaving, setProfileForgotSaving] = useState(false);
 
+  // Trusted Devices state
+  const [trustedDevices, setTrustedDevices] = useState([]);
+  const [trustedDevicesLoading, setTrustedDevicesLoading] = useState(false);
+  const [revokingDeviceId, setRevokingDeviceId] = useState(null);
+  const [revokingAllDevices, setRevokingAllDevices] = useState(false);
+
+  const fetchTrustedDevices = async () => {
+    setTrustedDevicesLoading(true);
+    try {
+      const res = await userProfileApi.getTrustedDevices();
+      if (res?.success) {
+        setTrustedDevices(res.data?.devices || []);
+      }
+    } catch {
+      // Non-critical if user is non-customer or network hiccup
+    } finally {
+      setTrustedDevicesLoading(false);
+    }
+  };
+
+  const handleRevokeTrustedDevice = async (deviceId) => {
+    setRevokingDeviceId(deviceId);
+    try {
+      const res = await userProfileApi.revokeTrustedDevice(deviceId);
+      if (res?.success) {
+        showToast.success(res.message || 'Trusted device removed.');
+        setTrustedDevices((prev) => prev.filter((d) => d.id !== deviceId));
+      }
+    } catch (err) {
+      showToast.error(err.message || 'Failed to remove trusted device.');
+    } finally {
+      setRevokingDeviceId(null);
+    }
+  };
+
+  const handleRevokeAllTrustedDevices = async () => {
+    setRevokingAllDevices(true);
+    try {
+      const res = await userProfileApi.revokeAllTrustedDevices();
+      if (res?.success) {
+        showToast.success(res.message || 'All trusted devices removed.');
+        setTrustedDevices([]);
+      }
+    } catch (err) {
+      showToast.error(err.message || 'Failed to remove trusted devices.');
+    } finally {
+      setRevokingAllDevices(false);
+    }
+  };
+
   // Fetch Dashboard & User Data
   const fetchDashboardData = async () => {
     setLoading(true);
     setActionError('');
     try {
-      const [dashRes, histRes, payRes, subsRes, usageRes, notifRes] = await Promise.all([
+      const [dashRes, histRes, payRes, subsRes, usageRes, notifRes, tdRes] = await Promise.all([
         userProfileApi.getDashboard(),
         userProfileApi.getGamingHistory(`filter=${historyFilter}&status=${statusFilter}${customStartDate ? `&startDate=${customStartDate}` : ''}${customEndDate ? `&endDate=${customEndDate}` : ''}`),
         userProfileApi.getPaymentHistory(),
         membershipApi.getMySubscriptions(),
         membershipApi.getMyUsage(),
         userProfileApi.getNotifications(),
+        userProfileApi.getTrustedDevices().catch(() => null),
       ]);
+      if (tdRes?.success) {
+        setTrustedDevices(tdRes.data?.devices || []);
+      }
 
       if (dashRes.success) {
         setDashboardData(dashRes.data);
@@ -278,9 +336,10 @@ export const CustomerDashboard = ({ onOpenBooking, onOpenMyBookings, onClose, in
         newPassword: passwordForm.newPassword,
       });
       if (res.success) {
-        setActionSuccess('Password successfully updated!');
-        showToast.success('Password successfully updated!');
+        setActionSuccess('Password successfully updated! All trusted devices have been revoked.');
+        showToast.success('Password updated! Trusted devices revoked.');
         setPasswordForm({ currentPassword: '', newPassword: '', confirmPassword: '' });
+        setTrustedDevices([]);
         setTimeout(() => setActionSuccess(''), 5000);
       }
     } catch (err) {
@@ -1680,6 +1739,117 @@ export const CustomerDashboard = ({ onOpenBooking, onOpenMyBookings, onClose, in
                 </div>
               )}
             </div>
+          </div>
+
+          {/* Trusted Devices Section */}
+          <div className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-800">
+              <div>
+                <h3 className="text-base font-bold font-heading text-white flex items-center gap-2">
+                  <Shield className="w-5 h-5 text-emerald-400" />
+                  Trusted Devices
+                </h3>
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  Devices remembered for password-only login without email OTP. Changing or resetting your password revokes all trusted devices.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={fetchTrustedDevices}
+                  disabled={trustedDevicesLoading}
+                  className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${trustedDevicesLoading ? 'animate-spin' : ''}`} />
+                  Refresh
+                </button>
+                {trustedDevices.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleRevokeAllTrustedDevices}
+                    disabled={revokingAllDevices}
+                    className="px-3 py-1.5 rounded-lg bg-rose-950/70 hover:bg-rose-900/80 border border-rose-500/40 text-rose-200 text-xs font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                  >
+                    {revokingAllDevices ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Trash2 className="w-3.5 h-3.5" />
+                    )}
+                    Remove All
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {trustedDevicesLoading && trustedDevices.length === 0 ? (
+              <div className="py-6 text-center text-xs text-slate-400 flex items-center justify-center gap-2">
+                <Loader2 className="w-4 h-4 animate-spin" /> Loading trusted devices...
+              </div>
+            ) : trustedDevices.length === 0 ? (
+              <div className="p-4 rounded-xl bg-slate-950/60 border border-slate-800/80 text-center text-xs text-slate-400">
+                No trusted devices registered yet. Check <span className="text-slate-200 font-semibold">Remember this device</span> when signing in to skip OTP on your personal device.
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {trustedDevices.map((device) => {
+                  const isMobile = device.deviceType === 'mobile' || device.deviceType === 'tablet';
+                  const DeviceIcon = isMobile ? Smartphone : Laptop;
+                  return (
+                    <div
+                      key={device.id}
+                      className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="flex items-start gap-3 min-w-0">
+                        <div className="w-9 h-9 rounded-lg bg-slate-800/90 border border-slate-700 flex items-center justify-center shrink-0 mt-0.5">
+                          <DeviceIcon className="w-4 h-4 text-emerald-400" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-xs font-bold text-white truncate">
+                              {device.deviceName || device.browser || 'Recognized Device'}
+                            </span>
+                            {device.isCurrentDevice && (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                                Current Device
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-slate-400 mt-1 flex flex-wrap gap-x-3 gap-y-0.5">
+                            <span>OS: <span className="text-slate-300">{device.os || 'Unknown'}</span></span>
+                            <span>
+                              First trusted:{' '}
+                              <span className="text-slate-300">
+                                {device.trustedAt ? new Date(device.trustedAt).toLocaleDateString('en-IN') : '—'}
+                              </span>
+                            </span>
+                            <span>
+                              Last used:{' '}
+                              <span className="text-slate-300">
+                                {device.lastUsedAt ? new Date(device.lastUsedAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : '—'}
+                              </span>
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => handleRevokeTrustedDevice(device.id)}
+                        disabled={revokingDeviceId === device.id}
+                        className="self-start sm:self-center px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-rose-900/60 border border-slate-700 hover:border-rose-500/50 text-slate-200 hover:text-rose-200 text-xs font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-50 shrink-0"
+                      >
+                        {revokingDeviceId === device.id ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Trash2 className="w-3.5 h-3.5" />
+                        )}
+                        Remove
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {/* Web Push Notification Settings */}

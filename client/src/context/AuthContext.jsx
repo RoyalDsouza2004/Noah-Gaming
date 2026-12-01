@@ -75,9 +75,9 @@ export const AuthProvider = ({ children }) => {
     setAuthModalOpen(true);
   }, []);
 
-  const login = useCallback(async (identifier, password) => {
+  const login = useCallback(async (identifier, password, rememberDevice = false) => {
     try {
-      const response = await authApi.login(identifier, password);
+      const response = await authApi.login(identifier, password, rememberDevice);
       if (response.success && response.data?.token) {
         localStorage.setItem('noah_auth_token', response.data.token);
         localStorage.setItem('nexus_auth_token', response.data.token);
@@ -130,9 +130,9 @@ export const AuthProvider = ({ children }) => {
     }
   }, []);
 
-  const verifyLogin2FA = useCallback(async (challengeId, otp) => {
+  const verifyLogin2FA = useCallback(async (challengeId, otp, rememberDevice = false) => {
     try {
-      const response = await authApi.verifyLogin2FA(challengeId, otp);
+      const response = await authApi.verifyLogin2FA(challengeId, otp, rememberDevice);
       if (response.success && response.data?.token) {
         localStorage.setItem('noah_auth_token', response.data.token);
         localStorage.setItem('nexus_auth_token', response.data.token);
@@ -332,6 +332,7 @@ export const AuthProvider = ({ children }) => {
   }, []);
 
   const logout = useCallback(() => {
+    authApi.logout().catch(() => {});
     localStorage.removeItem('noah_auth_token');
     localStorage.removeItem('nexus_auth_token');
     localStorage.removeItem('noah_user');

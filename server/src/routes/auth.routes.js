@@ -18,6 +18,8 @@ import {
   forgotPasswordVerifyOtp,
   requestPasswordResetEmail,
   resetPasswordWithEmailToken,
+  getTrustedDeviceStatus,
+  logout,
 } from '../controllers/auth.controller.js';
 import { authenticate } from '../middlewares/auth.js';
 import { validate } from '../middlewares/validator.js';
@@ -79,6 +81,8 @@ const updateProfileValidation = [
 // Routes
 router.post('/register', authLimiter, registerValidation, validate, register);
 router.post('/login', authLimiter, loginValidation, validate, login);
+router.post('/logout', logout);
+router.get('/trusted-device/status', apiLimiter, getTrustedDeviceStatus);
 
 // Customer Registration OTP Verification
 router.post(

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useAuth } from '../context/AuthContext.jsx';
+import { authApi } from '../api/auth.js';
 import { userManagementApi } from '../api/userManagement.js';
 import { emailApi } from '../api/email.js';
 import { showToast } from '../utils/toast.js';
@@ -65,6 +66,30 @@ export const AuthModal = () => {
   const [loginIdentifier, setLoginIdentifier] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [showLoginPassword, setShowLoginPassword] = useState(false);
+  const [rememberDevice, setRememberDevice] = useState(false);
+  const [deviceAlreadyTrusted, setDeviceAlreadyTrusted] = useState(false);
+
+  // Sync trusted-device cookie status whenever login modal opens
+  useEffect(() => {
+    if (!authModalOpen || authModalTab !== 'login') return;
+    let active = true;
+    authApi
+      .getTrustedDeviceStatus()
+      .then((res) => {
+        if (!active) return;
+        const trusted = Boolean(res?.data?.hasTrustedCookie);
+        setDeviceAlreadyTrusted(trusted);
+        setRememberDevice(trusted);
+      })
+      .catch(() => {
+        if (!active) return;
+        setDeviceAlreadyTrusted(false);
+        setRememberDevice(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [authModalOpen, authModalTab]);
 
   // Customer OTP input & local operation state
   const [otpCode, setOtpCode] = useState('');
@@ -265,7 +290,7 @@ export const AuthModal = () => {
     setErrorMessage('');
     setLoading(true);
 
-    const result = await login(loginIdentifier, loginPassword);
+    const result = await login(loginIdentifier, loginPassword, rememberDevice);
     setLoading(false);
 
     // If customer requires 2FA or pending registration verification:
@@ -305,7 +330,7 @@ export const AuthModal = () => {
       const isReg = otpChallengeData?.purpose === 'REGISTRATION';
       const res = isReg
         ? await verifyRegistrationOtp(otpChallengeData.challengeId, otpCode)
-        : await verifyLogin2FA(otpChallengeData.challengeId, otpCode);
+        : await verifyLogin2FA(otpChallengeData.challengeId, otpCode, rememberDevice);
 
       if (res.success) {
         showToast.success(`Welcome to NOAH GAMING, ${res.user?.name || 'Gamer'}!`);
@@ -885,6 +910,34 @@ export const AuthModal = () => {
                 </button>
               </div>
             </div>
+
+            <label
+              htmlFor="remember-this-device"
+              className="flex items-start gap-3 p-3 rounded-xl bg-[#171014] border border-[#49202C] hover:border-[#851B2B]/80 cursor-pointer transition-colors select-none"
+            >
+              <input
+                id="remember-this-device"
+                type="checkbox"
+                checked={rememberDevice}
+                onChange={(e) => setRememberDevice(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-[#49202C] bg-[#1F1018] text-[#851B2B] focus:ring-[#851B2B] focus:ring-offset-0 accent-[#851B2B] cursor-pointer shrink-0"
+              />
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-[#FFF4E8]">
+                    Remember this device
+                  </span>
+                  {deviceAlreadyTrusted && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                      <ShieldCheck className="w-3 h-3" /> Trusted
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11px] text-[#C7A5A8] mt-0.5 leading-snug">
+                  Skip OTP verification on this device for future logins.
+                </p>
+              </div>
+            </label>
 
             <button
               type="submit"

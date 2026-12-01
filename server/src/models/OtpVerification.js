@@ -121,6 +121,10 @@ const otpVerificationSchema = new mongoose.Schema(
       enum: ['email_otp', 'admin_assisted', 'none'],
       default: 'none',
     },
+    rememberDeviceRequested: {
+      type: Boolean,
+      default: false,
+    },
     verified: {
       type: Boolean,
       default: false,

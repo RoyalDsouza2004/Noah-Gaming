@@ -12,17 +12,26 @@ export const authApi = {
     }),
 
   // Login (with email or phone)
-  login: (identifier, password) =>
+  login: (identifier, password, rememberDevice = false) =>
     apiRequest('/auth/login', {
       method: 'POST',
-      body: { identifier, password },
+      body: { identifier, password, rememberDevice: Boolean(rememberDevice) },
+    }),
+
+  // Check whether current browser holds a trusted-device cookie (boolean only, no identity leaked)
+  getTrustedDeviceStatus: () => apiRequest('/auth/trusted-device/status'),
+
+  // Logout session (preserves trusted-device cookie unless explicitly revoked)
+  logout: () =>
+    apiRequest('/auth/logout', {
+      method: 'POST',
     }),
 
   // Customer 2FA Verification for Login
-  verifyLogin2FA: (challengeId, otp) =>
+  verifyLogin2FA: (challengeId, otp, rememberDevice = false) =>
     apiRequest('/auth/login-2fa/verify', {
       method: 'POST',
-      body: { challengeId, otp },
+      body: { challengeId, otp, rememberDevice: Boolean(rememberDevice) },
     }),
 
   // Customer 2FA Resend for Login

@@ -35,4 +35,13 @@ export const userProfileApi = {
     apiRequest('/users/notifications/read-all', {
       method: 'PATCH',
     }),
+  getTrustedDevices: () => apiRequest('/users/trusted-devices'),
+  revokeTrustedDevice: (id) =>
+    apiRequest(`/users/trusted-devices/${id}`, {
+      method: 'DELETE',
+    }),
+  revokeAllTrustedDevices: () =>
+    apiRequest('/users/trusted-devices', {
+      method: 'DELETE',
+    }),
 };
