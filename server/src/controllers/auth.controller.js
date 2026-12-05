@@ -1696,51 +1696,109 @@ export const updateProfile = async (req, res) => {
 };
 
 // Customer Online: Request OTP to convert guest profile
-// Supports searching by registered email or mobile number with automatic identification & normalization
+// Supports { name, phone, email } (strictly matching by verified contact only, never by name) as well as legacy { identifier, email }
 export const requestConversionOtpOnline = async (req, res) => {
   try {
-    const { identifier, email } = req.body;
-    if (!identifier || !String(identifier).trim()) {
-      return res.status(400).json({
-        success: false,
-        message: 'Please provide your registered mobile number or email address.',
-      });
-    }
+    const { identifier, name, phone, email } = req.body;
 
-    const clean = String(identifier).trim();
-    const isEmail = clean.includes('@');
     let user = null;
+    let suppliedEmail = null;
 
-    if (isEmail) {
-      const cleanEmail = normalizeEmail(clean);
-      if (!isValidEmail(cleanEmail)) {
-        return res.status(400).json({
-          success: false,
-          message: 'Please enter a valid email address (e.g. player@example.com).',
+    if (identifier && String(identifier).trim()) {
+      const clean = String(identifier).trim();
+      const isEmail = clean.includes('@');
+
+      if (isEmail) {
+        const cleanEmail = normalizeEmail(clean);
+        if (!isValidEmail(cleanEmail)) {
+          return res.status(400).json({
+            success: false,
+            message: 'Please enter a valid email address (e.g. player@example.com).',
+          });
+        }
+        user = await User.findOne({ email: cleanEmail });
+      } else {
+        const cleanPhone = normalizePhone(clean);
+        if (!isValidIndianPhone(cleanPhone)) {
+          return res.status(400).json({
+            success: false,
+            message: 'Please enter a valid 10-digit mobile number or valid email address.',
+          });
+        }
+        user = await User.findOne({
+          $or: [
+            { phone: cleanPhone },
+            { phone: `+91${cleanPhone}` },
+            { phone: `+91 ${cleanPhone}` },
+          ],
         });
       }
-      user = await User.findOne({ email: cleanEmail });
     } else {
-      const cleanPhone = normalizePhone(clean);
-      if (!isValidIndianPhone(cleanPhone)) {
+      if (!name || !String(name).trim() || String(name).trim().length < 2) {
         return res.status(400).json({
           success: false,
-          message: 'Please enter a valid 10-digit mobile number or valid email address.',
+          message: 'Full name is required (at least 2 characters).',
         });
       }
-      user = await User.findOne({
-        $or: [
-          { phone: cleanPhone },
-          { phone: `+91${cleanPhone}` },
-          { phone: `+91 ${cleanPhone}` },
-        ],
-      });
+
+      const hasPhone = phone !== undefined && phone !== null && String(phone).trim() !== '';
+      const hasEmail = email !== undefined && email !== null && String(email).trim() !== '';
+
+      if (!hasPhone && !hasEmail) {
+        return res.status(400).json({
+          success: false,
+          code: 'CONTACT_REQUIRED_FOR_CLAIM',
+          message: 'A mobile number or email address is required to locate existing walk-in bookings. You can create a new profile instead.',
+        });
+      }
+
+      let userByPhone = null;
+      let userByEmail = null;
+
+      if (hasPhone) {
+        const cleanPhone = normalizePhone(String(phone));
+        if (!isValidIndianPhone(cleanPhone)) {
+          return res.status(400).json({
+            success: false,
+            message: 'Mobile number must be a valid 10-digit number.',
+          });
+        }
+        userByPhone = await User.findOne({
+          $or: [
+            { phone: cleanPhone },
+            { phone: `+91${cleanPhone}` },
+            { phone: `+91 ${cleanPhone}` },
+          ],
+        });
+      }
+
+      if (hasEmail) {
+        const cleanEmail = normalizeEmail(String(email));
+        if (!isValidEmail(cleanEmail) || isPlaceholderEmail(cleanEmail)) {
+          return res.status(400).json({
+            success: false,
+            message: 'Please enter a valid email address (e.g. player@example.com).',
+          });
+        }
+        suppliedEmail = cleanEmail;
+        userByEmail = await User.findOne({ email: cleanEmail });
+      }
+
+      if (userByPhone && userByEmail && userByPhone._id.toString() !== userByEmail._id.toString()) {
+        return res.status(409).json({
+          success: false,
+          message: 'The entered mobile number and email address belong to two different profiles. Please check your details.',
+        });
+      }
+
+      user = userByPhone || userByEmail;
     }
 
     if (!user) {
       return res.status(404).json({
         success: false,
-        message: 'No gaming profile found matching this email or mobile number. Please check your details or register a new account.',
+        code: 'PROFILE_NOT_FOUND',
+        message: 'No existing gaming profile found matching that mobile number or email address. You can check your details or create a new profile instead.',
       });
     }
 
@@ -1752,17 +1810,25 @@ export const requestConversionOtpOnline = async (req, res) => {
     }
 
     // Determine target email: must be real and valid
-    let targetEmail = normalizeEmail(user.email);
+    let targetEmail = user.email ? normalizeEmail(user.email) : '';
     if (!isValidEmail(targetEmail) || isPlaceholderEmail(targetEmail)) {
-      if (email && isValidEmail(email) && !isPlaceholderEmail(email)) {
-        targetEmail = normalizeEmail(email);
+      const candidateEmail = suppliedEmail || (email && String(email).trim() ? normalizeEmail(String(email)) : '');
+      if (candidateEmail && isValidEmail(candidateEmail) && !isPlaceholderEmail(candidateEmail)) {
+        const emailOwner = await User.findOne({ email: candidateEmail, _id: { $ne: user._id } });
+        if (emailOwner) {
+          return res.status(409).json({
+            success: false,
+            message: `Email '${candidateEmail}' is already registered to another account.`,
+          });
+        }
+        targetEmail = candidateEmail;
         user.email = targetEmail;
         await user.save();
       } else {
         return res.status(400).json({
           success: false,
           requiresEmailInput: true,
-          message: 'Your profile does not have a verified email on file. Please enter your valid email address to receive your verification code.',
+          message: 'Your walk-in profile does not have an email on file. Please enter your valid email address to receive your verification code.',
         });
       }
     }
@@ -1860,7 +1926,7 @@ export const requestConversionOtpOnline = async (req, res) => {
         phone: user.phone,
         email: targetEmail,
         name: user.name,
-        maskedPhone: maskPhone(user.phone),
+        maskedPhone: user.phone ? maskPhone(user.phone) : null,
         maskedEmail: maskEmail(targetEmail),
         emailDeliveryStatus,
         emailDeliveryError: emailDeliveryError || null,
@@ -2053,6 +2119,120 @@ export const verifyConversionOtpOnline = async (req, res) => {
   } catch (err) {
     console.error('[verifyConversionOtpOnline Error]', err);
     res.status(500).json({ success: false, message: 'Failed to convert account', error: err.message });
+  }
+};
+
+// Customer Online: Create a brand-new standalone profile from Claim Your Profile (without attaching any existing bookings)
+export const createNameOnlyProfile = async (req, res) => {
+  try {
+    const { name, password, phone, email } = req.body;
+
+    if (!name || !String(name).trim() || String(name).trim().length < 2) {
+      return res.status(400).json({
+        success: false,
+        message: 'Full name is mandatory (at least 2 characters).',
+      });
+    }
+    const cleanName = String(name).trim();
+
+    if (!password || String(password).length < 6) {
+      return res.status(400).json({
+        success: false,
+        message: 'Password must be at least 6 characters long.',
+      });
+    }
+
+    let cleanPhone = null;
+    if (phone !== undefined && phone !== null && String(phone).trim() !== '') {
+      cleanPhone = normalizePhone(String(phone));
+      if (!isValidIndianPhone(cleanPhone)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Mobile number must be a valid 10-digit number.',
+        });
+      }
+      const existingPhone = await User.findOne({
+        $or: [
+          { phone: cleanPhone },
+          { phone: `+91${cleanPhone}` },
+          { phone: `+91 ${cleanPhone}` },
+        ],
+      });
+      if (existingPhone) {
+        return res.status(409).json({
+          success: false,
+          message: 'This mobile number is already associated with an existing profile. Please claim that profile with OTP or sign in.',
+        });
+      }
+    }
+
+    let cleanEmail = null;
+    if (email !== undefined && email !== null && String(email).trim() !== '') {
+      cleanEmail = normalizeEmail(String(email));
+      if (!isValidEmail(cleanEmail) || isPlaceholderEmail(cleanEmail)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Please enter a valid email address.',
+        });
+      }
+      const existingEmail = await User.findOne({ email: cleanEmail });
+      if (existingEmail) {
+        return res.status(409).json({
+          success: false,
+          message: 'This email address is already associated with an existing profile. Please claim that profile with OTP or sign in.',
+        });
+      }
+    }
+
+    // Create standalone profile; never link or merge existing bookings by name
+    const newUser = await User.create({
+      name: cleanName,
+      phone: cleanPhone,
+      email: cleanEmail,
+      password: String(password),
+      role: 'customer',
+      accountType: 'REGISTERED',
+      isGuest: false,
+      accountStatus: 'ACTIVE',
+      isEmailVerified: false,
+    });
+
+    await ActivityLog.create({
+      userId: newUser._id,
+      userName: newUser.name,
+      userRole: newUser.role,
+      action: 'CLAIM_CREATE_NAME_PROFILE',
+      category: 'AUTH',
+      customerId: newUser._id,
+      description: `Customer created a new standalone profile '${newUser.name}' via Claim Your Profile`,
+      details: { userId: newUser._id, hasPhone: !!cleanPhone, hasEmail: !!cleanEmail },
+      ipAddress: req.ip || '127.0.0.1',
+    });
+
+    const { token, session } = await createAuthSession(req, res, newUser);
+
+    return res.status(201).json({
+      success: true,
+      message: 'New profile created successfully!',
+      data: {
+        token,
+        user: newUser.toSafeObject(),
+        session,
+      },
+    });
+  } catch (err) {
+    console.error('[createNameOnlyProfile Error]', err);
+    if (err?.code === 11000) {
+      return res.status(409).json({
+        success: false,
+        message: 'A profile with that email or mobile number already exists.',
+      });
+    }
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to create profile',
+      error: err.message,
+    });
   }
 };
 

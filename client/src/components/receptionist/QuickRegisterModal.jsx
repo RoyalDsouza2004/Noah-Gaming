@@ -76,51 +76,51 @@ export const QuickRegisterModal = ({ onClose, onSuccess, initialQuery = '' }) =>
     }
 
     const cleanPhone = phone.trim().replace(/\D/g, '');
-    if (cleanPhone.length !== 10) {
-      setError('Mobile number must be exactly 10 digits.');
-      return;
-    }
-    if (!/^[6-9]\d{9}$/.test(cleanPhone)) {
-      setError('Mobile number must be a valid 10-digit number starting with 6, 7, 8, or 9.');
-      return;
+    if (cleanPhone) {
+      if (cleanPhone.length !== 10) {
+        setError('Mobile number must be exactly 10 digits.');
+        return;
+      }
+      if (!/^[6-9]\d{9}$/.test(cleanPhone)) {
+        setError('Mobile number must be a valid 10-digit number starting with 6, 7, 8, or 9.');
+        return;
+      }
     }
 
-    if (!email.trim()) {
-      setError('Email address is mandatory for customer registration.');
-      return;
-    }
     const cleanEmail = email.trim().toLowerCase();
-    const emailRegex = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$/;
-    if (!emailRegex.test(cleanEmail)) {
-      setError('Please enter a valid email address (e.g. customer@example.com).');
-      return;
-    }
+    if (cleanEmail) {
+      const emailRegex = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$/;
+      if (!emailRegex.test(cleanEmail)) {
+        setError('Please enter a valid email address (e.g. customer@example.com).');
+        return;
+      }
 
-    const [localPart = '', domain = ''] = cleanEmail.split('@');
-    const blockedDomains = ['gaminglounge.local', 'example.com', 'test.com', 'fake.com', 'dummy.com', 'temp.com', 'none.com'];
-    if (
-      blockedDomains.includes(domain) ||
-      localPart.startsWith('guest.') ||
-      localPart.startsWith('walkin_') ||
-      ['none', 'dummy', 'fake', 'test', 'noemail', 'placeholder', 'temp'].includes(localPart)
-    ) {
-      setError('Placeholder or fake email addresses are not permitted. Please enter the customer\'s real email address.');
-      return;
+      const [localPart = '', domain = ''] = cleanEmail.split('@');
+      const blockedDomains = ['gaminglounge.local', 'example.com', 'test.com', 'fake.com', 'dummy.com', 'temp.com', 'none.com'];
+      if (
+        blockedDomains.includes(domain) ||
+        localPart.startsWith('guest.') ||
+        localPart.startsWith('walkin_') ||
+        ['none', 'dummy', 'fake', 'test', 'noemail', 'placeholder', 'temp'].includes(localPart)
+      ) {
+        setError('Placeholder or fake email addresses are not permitted. Please enter the customer\'s real email address.');
+        return;
+      }
     }
 
     setSubmitting(true);
     try {
       const res = await receptionistApi.registerCustomer({
         name: name.trim(),
-        phone: cleanPhone,
-        email: cleanEmail,
+        phone: cleanPhone || null,
+        email: cleanEmail || null,
       });
 
       if (res?.success) {
         if (res.alreadyExists) {
-          toast.success(`Existing profile found for ${cleanPhone}!`);
+          toast.success(`Existing profile found for ${cleanPhone || cleanEmail || name.trim()}!`);
         } else {
-          toast.success(`Registered new customer '${name}' successfully!`);
+          toast.success(`Registered new customer '${name.trim()}' successfully!`);
         }
         if (onSuccess) onSuccess(res.data);
         onClose();
@@ -185,17 +185,16 @@ export const QuickRegisterModal = ({ onClose, onSuccess, initialQuery = '' }) =>
 
           <div>
             <label className="block text-xs font-semibold text-slate-300 mb-1">
-              Mobile Number (10 Digits) <span className="text-rose-400">*</span>
+              Mobile Number (10 Digits) <span className="text-slate-500 font-normal">(Optional)</span>
             </label>
             <div className="relative">
               <Phone className="absolute left-3 top-2.5 w-4 h-4 text-slate-500" />
               <input
                 type="tel"
-                required
                 maxLength={10}
                 value={phone}
                 onChange={(e) => setPhone(e.target.value.replace(/\D/g, ''))}
-                placeholder="9876543210"
+                placeholder="Optional — 9876543210"
                 className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-xs text-white placeholder-slate-500 font-mono focus:outline-none focus:border-[#851B2B]"
               />
               {checkingDuplicate && (
@@ -232,21 +231,20 @@ export const QuickRegisterModal = ({ onClose, onSuccess, initialQuery = '' }) =>
 
           <div>
             <label className="block text-xs font-semibold text-slate-300 mb-1">
-              Email Address <span className="text-rose-400">*</span>
+              Email Address <span className="text-slate-500 font-normal">(Optional)</span>
             </label>
             <div className="relative">
               <Mail className="absolute left-3 top-2.5 w-4 h-4 text-slate-500" />
               <input
                 type="email"
-                required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="e.g. customer@example.com"
+                placeholder="Optional — customer@example.com"
                 className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-[#851B2B]"
               />
             </div>
             <p className="text-[11px] text-slate-400 mt-1">
-              Compulsory. Player verification OTPs, booking receipts, and account claims will use this address.
+              Optional. If provided, receipts and online account claim OTPs will be sent here.
             </p>
           </div>
 

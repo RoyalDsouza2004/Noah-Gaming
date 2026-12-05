@@ -75,6 +75,17 @@ export const UserManagementTab = ({ isAdmin = false }) => {
   });
   const [submittingEdit, setSubmittingEdit] = useState(false);
 
+  // Create User Modal (Admin Only)
+  const [createModalOpen, setCreateModalOpen] = useState(false);
+  const [createForm, setCreateForm] = useState({
+    name: '',
+    phone: '',
+    email: '',
+    role: 'customer',
+    notes: '',
+  });
+  const [submittingCreate, setSubmittingCreate] = useState(false);
+
   // Guest Conversion Modal
   const [convertModalOpen, setConvertModalOpen] = useState(false);
   const [convertingUser, setConvertingUser] = useState(null);
@@ -200,8 +211,13 @@ export const UserManagementTab = ({ isAdmin = false }) => {
       return;
     }
     const cleanPhone = editForm.phone.trim().replace(/\D/g, '');
-    if (cleanPhone.length !== 10) {
+    if (cleanPhone && cleanPhone.length !== 10) {
       showToast.error('Mobile number must be exactly 10 digits');
+      return;
+    }
+    const cleanEmail = editForm.email.trim().toLowerCase();
+    if (cleanEmail && !/^\S+@\S+\.\S+$/.test(cleanEmail)) {
+      showToast.error('Please provide a valid email address');
       return;
     }
 
@@ -209,8 +225,8 @@ export const UserManagementTab = ({ isAdmin = false }) => {
       setSubmittingEdit(true);
       const res = await userManagementApi.updateUserDetails(editingUser._id, {
         name: editForm.name.trim(),
-        phone: cleanPhone,
-        email: editForm.email.trim(),
+        phone: cleanPhone || null,
+        email: cleanEmail || null,
         notes: editForm.notes,
         accountStatus: editForm.accountStatus,
       });
@@ -233,6 +249,47 @@ export const UserManagementTab = ({ isAdmin = false }) => {
       showToast.error(err.message || 'Error updating user');
     } finally {
       setSubmittingEdit(false);
+    }
+  };
+
+  const handleCreateUser = async (e) => {
+    e.preventDefault();
+    if (!createForm.name.trim()) {
+      showToast.error('Customer name is required');
+      return;
+    }
+    const cleanPhone = createForm.phone.trim().replace(/\D/g, '');
+    if (cleanPhone && cleanPhone.length !== 10) {
+      showToast.error('Mobile number must be exactly 10 digits');
+      return;
+    }
+    const cleanEmail = createForm.email.trim().toLowerCase();
+    if (cleanEmail && !/^\S+@\S+\.\S+$/.test(cleanEmail)) {
+      showToast.error('Please provide a valid email address');
+      return;
+    }
+
+    try {
+      setSubmittingCreate(true);
+      const res = await userManagementApi.createUser({
+        name: createForm.name.trim(),
+        phone: cleanPhone || null,
+        email: cleanEmail || null,
+        role: createForm.role,
+        notes: createForm.notes,
+      });
+      if (res?.success) {
+        showToast.success('User created successfully');
+        setCreateModalOpen(false);
+        setCreateForm({ name: '', phone: '', email: '', role: 'customer', notes: '' });
+        fetchUsers();
+      } else {
+        showToast.error(res?.message || 'Failed to create user');
+      }
+    } catch (err) {
+      showToast.error(err.message || 'Error creating user');
+    } finally {
+      setSubmittingCreate(false);
     }
   };
 
@@ -508,13 +565,25 @@ export const UserManagementTab = ({ isAdmin = false }) => {
             </button>
 
             {isAdmin && (
-              <button
-                type="button"
-                onClick={() => setMergeModalOpen(true)}
-                className="px-3 py-2.5 rounded-xl text-xs font-bold font-heading uppercase tracking-wider bg-slate-50 dark:bg-[#171014] border border-amber-500/40 text-amber-800 dark:text-amber-300 hover:bg-amber-500/10 transition-colors flex items-center gap-1.5 shadow-sm"
-              >
-                <GitMerge className="w-3.5 h-3.5" /> Merge Duplicate
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCreateForm({ name: '', phone: '', email: '', role: 'customer', notes: '' });
+                    setCreateModalOpen(true);
+                  }}
+                  className="px-3 py-2.5 rounded-xl text-xs font-bold font-heading uppercase tracking-wider bg-[#851B2B] hover:bg-[#6E1623] text-white transition-colors flex items-center gap-1.5 shadow-sm"
+                >
+                  <User className="w-3.5 h-3.5" /> + Create User
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMergeModalOpen(true)}
+                  className="px-3 py-2.5 rounded-xl text-xs font-bold font-heading uppercase tracking-wider bg-slate-50 dark:bg-[#171014] border border-amber-500/40 text-amber-800 dark:text-amber-300 hover:bg-amber-500/10 transition-colors flex items-center gap-1.5 shadow-sm"
+                >
+                  <GitMerge className="w-3.5 h-3.5" /> Merge Duplicate
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -662,10 +731,10 @@ export const UserManagementTab = ({ isAdmin = false }) => {
                         <div className="space-y-0.5">
                           <div className="font-mono text-slate-800 dark:text-white flex items-center gap-1">
                             <Phone className="w-3 h-3 text-slate-400 dark:text-[#C7A5A8]" />
-                            {u.phone}
+                            {u.phone || <span className="italic text-slate-400 dark:text-[#C7A5A8]/60 font-sans">Not provided</span>}
                           </div>
-                          <div className="text-[11px] text-slate-500 dark:text-[#C7A5A8] truncate max-w-[170px]" title={u.email}>
-                            {u.email}
+                          <div className="text-[11px] text-slate-500 dark:text-[#C7A5A8] truncate max-w-[170px]" title={u.email || 'Not provided'}>
+                            {u.email || <span className="italic opacity-60">Not provided</span>}
                           </div>
                         </div>
                       </td>
@@ -1337,24 +1406,24 @@ export const UserManagementTab = ({ isAdmin = false }) => {
               </div>
 
               <div>
-                <label className="block font-semibold text-[#C7A5A8] mb-1">Mobile Number (10 Digits) *</label>
+                <label className="block font-semibold text-[#C7A5A8] mb-1">Mobile Number (10 Digits) <span className="font-normal text-[#C7A5A8]/60">(Optional)</span></label>
                 <input
                   type="tel"
-                  required
                   maxLength={10}
                   value={editForm.phone}
                   onChange={(e) => setEditForm({ ...editForm, phone: e.target.value.replace(/\D/g, '') })}
+                  placeholder="Optional — 10-digit mobile"
                   className="w-full px-3 py-2.5 rounded-xl bg-[#171014] border border-[#49202C] text-white font-mono focus:outline-none focus:border-[#851B2B]"
                 />
               </div>
 
               <div>
-                <label className="block font-semibold text-[#C7A5A8] mb-1">Email Address *</label>
+                <label className="block font-semibold text-[#C7A5A8] mb-1">Email Address <span className="font-normal text-[#C7A5A8]/60">(Optional)</span></label>
                 <input
                   type="email"
-                  required
                   value={editForm.email}
                   onChange={(e) => setEditForm({ ...editForm, email: e.target.value })}
+                  placeholder="Optional — customer@example.com"
                   className="w-full px-3 py-2.5 rounded-xl bg-[#171014] border border-[#49202C] text-white focus:outline-none focus:border-[#851B2B]"
                 />
               </div>
@@ -1762,6 +1831,117 @@ export const UserManagementTab = ({ isAdmin = false }) => {
                       <GitMerge className="w-4 h-4" /> Confirm Merge
                     </>
                   )}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* 4b. CREATE USER MODAL (Admin Only) */}
+      {/* ========================================================================= */}
+      {createModalOpen && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
+          <div className="w-full max-w-md bg-[#260D17] border border-[#49202C] rounded-2xl p-6 shadow-2xl">
+            <div className="flex items-center justify-between pb-3 border-b border-[#49202C]/60">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-[#851B2B]/20 border border-[#851B2B]/40 flex items-center justify-center text-[#D7FF00]">
+                  <User className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="font-heading text-base font-bold text-[#FFF4E8]">Create User</h3>
+                  <p className="text-xs text-[#C7A5A8]">Name is required; mobile &amp; email are optional</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCreateModalOpen(false)}
+                className="p-1.5 rounded-lg text-[#C7A5A8] hover:text-white hover:bg-[#171014]"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateUser} className="mt-5 space-y-4 text-xs">
+              <div>
+                <label className="block font-semibold text-[#C7A5A8] mb-1">Full Name *</label>
+                <input
+                  type="text"
+                  required
+                  value={createForm.name}
+                  onChange={(e) => setCreateForm({ ...createForm, name: e.target.value })}
+                  placeholder="e.g. Rahul Sharma"
+                  className="w-full px-3 py-2.5 rounded-xl bg-[#171014] border border-[#49202C] text-white focus:outline-none focus:border-[#851B2B]"
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-[#C7A5A8] mb-1">
+                  Mobile Number (10 Digits) <span className="font-normal text-[#C7A5A8]/60">(Optional)</span>
+                </label>
+                <input
+                  type="tel"
+                  maxLength={10}
+                  value={createForm.phone}
+                  onChange={(e) => setCreateForm({ ...createForm, phone: e.target.value.replace(/\D/g, '') })}
+                  placeholder="Optional — 10-digit mobile"
+                  className="w-full px-3 py-2.5 rounded-xl bg-[#171014] border border-[#49202C] text-white font-mono focus:outline-none focus:border-[#851B2B]"
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-[#C7A5A8] mb-1">
+                  Email Address <span className="font-normal text-[#C7A5A8]/60">(Optional)</span>
+                </label>
+                <input
+                  type="email"
+                  value={createForm.email}
+                  onChange={(e) => setCreateForm({ ...createForm, email: e.target.value })}
+                  placeholder="Optional — customer@example.com"
+                  className="w-full px-3 py-2.5 rounded-xl bg-[#171014] border border-[#49202C] text-white focus:outline-none focus:border-[#851B2B]"
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-[#C7A5A8] mb-1">Role</label>
+                <select
+                  value={createForm.role}
+                  onChange={(e) => setCreateForm({ ...createForm, role: e.target.value })}
+                  className="w-full px-3 py-2.5 rounded-xl bg-[#171014] border border-[#49202C] text-white focus:outline-none focus:border-[#851B2B]"
+                >
+                  <option value="customer">Customer</option>
+                  <option value="receptionist">Receptionist</option>
+                  <option value="admin">Administrator</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-[#C7A5A8] mb-1">Notes <span className="font-normal text-[#C7A5A8]/60">(Optional)</span></label>
+                <textarea
+                  rows={2}
+                  value={createForm.notes}
+                  onChange={(e) => setCreateForm({ ...createForm, notes: e.target.value })}
+                  placeholder="Internal staff notes..."
+                  className="w-full px-3 py-2 rounded-xl bg-[#171014] border border-[#49202C] text-white focus:outline-none focus:border-[#851B2B]"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-3 border-t border-[#49202C]/60">
+                <button
+                  type="button"
+                  onClick={() => setCreateModalOpen(false)}
+                  className="px-4 py-2 rounded-xl text-[#C7A5A8] hover:bg-[#171014]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={submittingCreate}
+                  className="px-5 py-2.5 rounded-xl bg-[#851B2B] hover:bg-[#6E1623] text-white font-bold flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  {submittingCreate && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  Create User
                 </button>
               </div>
             </form>

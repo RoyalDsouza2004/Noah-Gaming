@@ -400,47 +400,45 @@ export async function registerCustomerAtReception({ name, phone, email, staffUse
     throw err;
   }
 
-  // 2. Validate & Normalize Mobile Number
-  if (!phone || !String(phone).trim()) {
-    const err = new Error('Mobile number is mandatory.');
-    err.status = 400;
-    throw err;
-  }
-  const cleanPhone = normalizePhone(phone);
-  if (!isValidIndianPhone(cleanPhone)) {
-    const err = new Error('Mobile number must be a valid 10-digit number (e.g. 9876543210).');
-    err.status = 400;
-    throw err;
+  // 2. Validate & Normalize Mobile Number (Optional for front-desk walk-in)
+  let cleanPhone = null;
+  if (phone && String(phone).trim()) {
+    cleanPhone = normalizePhone(phone);
+    if (!isValidIndianPhone(cleanPhone)) {
+      const err = new Error('Mobile number must be a valid 10-digit number (e.g. 9876543210).');
+      err.status = 400;
+      throw err;
+    }
   }
 
-  // 3. Validate & Normalize Email Address
-  if (!email || !String(email).trim()) {
-    const err = new Error('Email address is mandatory for registration.');
-    err.status = 400;
-    throw err;
-  }
-  const cleanEmail = normalizeEmail(email);
-  if (!isValidEmail(cleanEmail)) {
-    const err = new Error('Please enter a valid email address (e.g. customer@example.com).');
-    err.status = 400;
-    throw err;
-  }
-  if (isPlaceholderEmail(cleanEmail)) {
-    const err = new Error('Placeholder, test, or generic email addresses are not permitted. Please enter the customer\'s real email address.');
-    err.status = 400;
-    throw err;
+  // 3. Validate & Normalize Email Address (Optional for front-desk walk-in)
+  let cleanEmail = null;
+  if (email && String(email).trim()) {
+    cleanEmail = normalizeEmail(email);
+    if (!isValidEmail(cleanEmail)) {
+      const err = new Error('Please enter a valid email address (e.g. customer@example.com).');
+      err.status = 400;
+      throw err;
+    }
+    if (isPlaceholderEmail(cleanEmail)) {
+      const err = new Error('Placeholder, test, or generic email addresses are not permitted. Please enter the customer\'s real email address.');
+      err.status = 400;
+      throw err;
+    }
   }
 
-  // 4. Check for existing customers using normalized email and mobile values
-  const existingByPhone = await User.findOne({
-    $or: [
-      { phone: cleanPhone },
-      { phone: `+91${cleanPhone}` },
-      { phone: `+91 ${cleanPhone}` },
-    ],
-  });
+  // 4. Check for existing customers using normalized email and mobile values (never match by name alone)
+  const existingByPhone = cleanPhone
+    ? await User.findOne({
+        $or: [
+          { phone: cleanPhone },
+          { phone: `+91${cleanPhone}` },
+          { phone: `+91 ${cleanPhone}` },
+        ],
+      })
+    : null;
 
-  const existingByEmail = await User.findOne({ email: cleanEmail });
+  const existingByEmail = cleanEmail ? await User.findOne({ email: cleanEmail }) : null;
 
   // Prevent conflicting accounts
   if (existingByPhone && existingByEmail && existingByPhone._id.toString() !== existingByEmail._id.toString()) {
@@ -458,7 +456,7 @@ export async function registerCustomerAtReception({ name, phone, email, staffUse
       alreadyExists: true,
       accountType: existingUser.accountType || 'REGISTERED',
       isGuest: existingUser.accountType === 'GUEST' || !!existingUser.isGuest,
-      message: `Existing ${existingUser.accountType === 'GUEST' ? 'Guest' : 'Registered'} profile found for '${existingUser.name}' (${existingUser.phone}, ${existingUser.email}).`,
+      message: `Existing ${existingUser.accountType === 'GUEST' ? 'Guest' : 'Registered'} profile found for '${existingUser.name}' (${existingUser.phone || 'No mobile'}, ${existingUser.email || 'No email'}).`,
     };
   }
 
@@ -479,7 +477,7 @@ export async function registerCustomerAtReception({ name, phone, email, staffUse
     staffUser,
     action: 'REGISTER_CUSTOMER',
     customerId: newUser._id,
-    description: `Registered new walk-in customer '${newUser.name}' (${newUser.phone}, ${newUser.email})`,
+    description: `Registered new walk-in customer '${newUser.name}' (${newUser.phone || 'No mobile'}, ${newUser.email || 'No email'})`,
   });
 
   return {

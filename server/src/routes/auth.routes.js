@@ -14,6 +14,7 @@ import {
   updateProfile,
   requestConversionOtpOnline,
   verifyConversionOtpOnline,
+  createNameOnlyProfile,
   forgotPasswordRequestOtp,
   forgotPasswordVerifyOtp,
   requestPasswordResetEmail,
@@ -168,9 +169,10 @@ router.post(
 router.get('/me', authenticate, getMe);
 router.put('/profile', authenticate, updateProfileValidation, validate, updateProfile);
 
-// Online Guest-to-Registered Account Conversion
+// Online Guest-to-Registered Account Conversion & Claim Your Profile
 router.post('/conversion/request-otp', authLimiter, requestConversionOtpOnline);
 router.post('/conversion/verify-otp', authLimiter, verifyConversionOtpOnline);
+router.post('/claim/create-name-profile', authLimiter, createNameOnlyProfile);
 
 // Online Password Reset via OTP
 router.post('/forgot-password/request-otp', authLimiter, forgotPasswordRequestOtp);

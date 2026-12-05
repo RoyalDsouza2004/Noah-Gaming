@@ -14,18 +14,26 @@ const userSchema = new mongoose.Schema(
     },
     email: {
       type: String,
-      required: [true, 'Email address is required'],
-      unique: true,
+      required: false,
+      default: null,
       lowercase: true,
       trim: true,
-      match: [/^\S+@\S+\.\S+$/, 'Please provide a valid email address'],
+      set: (v) => (v && String(v).trim() ? String(v).trim().toLowerCase() : null),
+      validate: {
+        validator: (v) => v === null || v === undefined || /^\S+@\S+\.\S+$/.test(v),
+        message: 'Please provide a valid email address',
+      },
     },
     phone: {
       type: String,
-      required: [true, 'Mobile number is required'],
-      unique: true,
+      required: false,
+      default: null,
       trim: true,
-      match: [/^[0-9]{10}$/, 'Mobile number must be a valid 10-digit number'],
+      set: (v) => (v && String(v).trim() ? String(v).trim() : null),
+      validate: {
+        validator: (v) => v === null || v === undefined || /^[0-9]{10}$/.test(v),
+        message: 'Mobile number must be a valid 10-digit number',
+      },
     },
     customerId: {
       type: String,
@@ -195,6 +203,16 @@ const userSchema = new mongoose.Schema(
   {
     timestamps: true,
   }
+);
+
+// Enforce uniqueness only on non-empty string email and phone values (allows null/omitted for staff-created records)
+userSchema.index(
+  { email: 1 },
+  { unique: true, partialFilterExpression: { email: { $type: 'string' } } }
+);
+userSchema.index(
+  { phone: 1 },
+  { unique: true, partialFilterExpression: { phone: { $type: 'string' } } }
 );
 
 // Enforce at most ONE primary administrator in the entire database

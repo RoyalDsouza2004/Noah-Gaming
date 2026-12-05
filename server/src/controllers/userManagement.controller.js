@@ -422,6 +422,107 @@ export const getUserDetails = async (req, res) => {
 };
 
 /**
+ * 2b. POST /api/admin/users
+ * Create a new user from Admin User Management
+ * Name is mandatory; phone and email are optional (stored as null when omitted).
+ */
+export const createUserAdmin = async (req, res) => {
+  try {
+    const { name, phone, email, role = 'customer', notes = '' } = req.body;
+
+    if (!name || !String(name).trim()) {
+      return res.status(400).json({ success: false, message: 'Customer name is required' });
+    }
+    const cleanName = String(name).trim();
+    if (cleanName.length < 2) {
+      return res.status(400).json({ success: false, message: 'Name must be at least 2 characters' });
+    }
+
+    let cleanPhone = null;
+    if (phone !== undefined && phone !== null && String(phone).trim() !== '') {
+      cleanPhone = normalizePhone(String(phone));
+      if (!isValidIndianPhone(cleanPhone)) {
+        return res.status(400).json({ success: false, message: 'Mobile number must be exactly 10 digits' });
+      }
+      const duplicatePhone = await User.findOne({ phone: cleanPhone });
+      if (duplicatePhone) {
+        return res.status(409).json({
+          success: false,
+          message: `Mobile number ${cleanPhone} is already registered to customer '${duplicatePhone.name}'.`,
+        });
+      }
+    }
+
+    let cleanEmail = null;
+    if (email !== undefined && email !== null && String(email).trim() !== '') {
+      cleanEmail = normalizeEmail(String(email));
+      if (!isValidEmail(cleanEmail)) {
+        return res.status(400).json({ success: false, message: 'Please provide a valid email address' });
+      }
+      if (isPlaceholderEmail(cleanEmail)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Placeholder or generic email addresses are not permitted.',
+        });
+      }
+      const duplicateEmail = await User.findOne({ email: cleanEmail });
+      if (duplicateEmail) {
+        return res.status(409).json({
+          success: false,
+          message: `Email address '${cleanEmail}' is already registered to customer '${duplicateEmail.name}'.`,
+        });
+      }
+    }
+
+    const allowedRoles = ['customer', 'receptionist', 'admin'];
+    const targetRole = allowedRoles.includes(role) ? role : 'customer';
+    const tempPassword = `NoahPass_${Math.random().toString(36).slice(-8)}!1`;
+
+    const newUser = await User.create({
+      name: cleanName,
+      phone: cleanPhone,
+      email: cleanEmail,
+      password: tempPassword,
+      role: targetRole,
+      accountType: targetRole === 'customer' ? 'GUEST' : 'REGISTERED',
+      isGuest: targetRole === 'customer',
+      notes: typeof notes === 'string' ? notes : '',
+    });
+
+    await ActivityLog.create({
+      actorId: req.user?._id,
+      actorRole: req.user?.role || 'admin',
+      actorName: req.user?.name || 'Admin',
+      action: 'CREATE_USER_ADMIN',
+      targetUserId: newUser._id,
+      targetModel: 'User',
+      targetId: newUser._id,
+      description: `Admin created user '${newUser.name}' (${newUser.phone || 'No mobile'}, ${newUser.email || 'No email'})`,
+      metadata: { role: targetRole, hasPhone: !!cleanPhone, hasEmail: !!cleanEmail },
+    });
+
+    return res.status(201).json({
+      success: true,
+      message: 'User created successfully',
+      user: newUser.toSafeObject(),
+    });
+  } catch (err) {
+    console.error('createUserAdmin Error:', err);
+    if (err?.code === 11000) {
+      return res.status(409).json({
+        success: false,
+        message: 'A user with that email or mobile number already exists.',
+      });
+    }
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to create user',
+      error: err.message,
+    });
+  }
+};
+
+/**
  * 3. PUT /api/admin/users/:id
  * Edit existing user details with validation and audit trail
  * Staff and Admin permitted to edit name, phone, email, notes, accountStatus
@@ -466,55 +567,77 @@ export const updateUserDetails = async (req, res) => {
 
     const changes = {};
 
-    // Validate and update Name
-    if (name && name.trim()) {
-      if (name.trim().length < 2) {
+    // Validate and update Name (mandatory)
+    if (name !== undefined) {
+      if (!name || !String(name).trim()) {
+        return res.status(400).json({ success: false, message: 'Customer name is required' });
+      }
+      if (String(name).trim().length < 2) {
         return res.status(400).json({ success: false, message: 'Name must be at least 2 characters' });
       }
-      if (user.name !== name.trim()) {
-        changes.name = { from: user.name, to: name.trim() };
-        user.name = name.trim();
+      if (user.name !== String(name).trim()) {
+        changes.name = { from: user.name, to: String(name).trim() };
+        user.name = String(name).trim();
       }
     }
 
-    // Validate and update Phone
-    if (phone) {
-      const cleanPhone = phone.trim().replace(/\D/g, '');
-      if (cleanPhone.length !== 10) {
-        return res.status(400).json({ success: false, message: 'Mobile number must be exactly 10 digits' });
-      }
-      if (user.phone !== cleanPhone) {
-        // Uniqueness check excluding current user
-        const duplicatePhone = await User.findOne({ phone: cleanPhone, _id: { $ne: user._id } });
-        if (duplicatePhone) {
-          return res.status(409).json({
-            success: false,
-            message: `Mobile number ${cleanPhone} is already registered to customer '${duplicatePhone.name}'.`,
-          });
+    // Validate and update/clear Phone (optional)
+    if (phone !== undefined) {
+      const rawPhone = phone === null ? '' : String(phone).trim();
+      if (!rawPhone) {
+        if (user.phone !== null) {
+          changes.phone = { from: user.phone, to: null };
+          user.phone = null;
         }
-        changes.phone = { from: user.phone, to: cleanPhone };
-        user.phone = cleanPhone;
+      } else {
+        const cleanPhone = normalizePhone(rawPhone);
+        if (!isValidIndianPhone(cleanPhone)) {
+          return res.status(400).json({ success: false, message: 'Mobile number must be exactly 10 digits' });
+        }
+        if (user.phone !== cleanPhone) {
+          const duplicatePhone = await User.findOne({ phone: cleanPhone, _id: { $ne: user._id } });
+          if (duplicatePhone) {
+            return res.status(409).json({
+              success: false,
+              message: `Mobile number ${cleanPhone} is already registered to customer '${duplicatePhone.name}'.`,
+            });
+          }
+          changes.phone = { from: user.phone, to: cleanPhone };
+          user.phone = cleanPhone;
+        }
       }
     }
 
-    // Validate and update Email
-    if (email && email.trim()) {
-      const cleanEmail = email.trim().toLowerCase();
-      const emailRegex = /^\S+@\S+\.\S+$/;
-      if (!emailRegex.test(cleanEmail)) {
-        return res.status(400).json({ success: false, message: 'Please provide a valid email address' });
-      }
-      if (user.email !== cleanEmail) {
-        // Uniqueness check excluding current user
-        const duplicateEmail = await User.findOne({ email: cleanEmail, _id: { $ne: user._id } });
-        if (duplicateEmail) {
-          return res.status(409).json({
+    // Validate and update/clear Email (optional)
+    if (email !== undefined) {
+      const rawEmail = email === null ? '' : String(email).trim();
+      if (!rawEmail) {
+        if (user.email !== null) {
+          changes.email = { from: user.email, to: null };
+          user.email = null;
+        }
+      } else {
+        const cleanEmail = normalizeEmail(rawEmail);
+        if (!isValidEmail(cleanEmail)) {
+          return res.status(400).json({ success: false, message: 'Please provide a valid email address' });
+        }
+        if (isPlaceholderEmail(cleanEmail)) {
+          return res.status(400).json({
             success: false,
-            message: `Email address '${cleanEmail}' is already registered to customer '${duplicateEmail.name}'.`,
+            message: 'Placeholder or generic email addresses are not permitted.',
           });
         }
-        changes.email = { from: user.email, to: cleanEmail };
-        user.email = cleanEmail;
+        if (user.email !== cleanEmail) {
+          const duplicateEmail = await User.findOne({ email: cleanEmail, _id: { $ne: user._id } });
+          if (duplicateEmail) {
+            return res.status(409).json({
+              success: false,
+              message: `Email address '${cleanEmail}' is already registered to customer '${duplicateEmail.name}'.`,
+            });
+          }
+          changes.email = { from: user.email, to: cleanEmail };
+          user.email = cleanEmail;
+        }
       }
     }
 

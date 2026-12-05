@@ -138,47 +138,40 @@ export const createBookingAdmin = async (req, res) => {
 
     // If customerId not provided, search or create customer on-the-fly for walk-in
     if (!targetCustomerId) {
-      if (!customerPhone || !String(customerPhone).trim()) {
-        return res.status(400).json({
-          success: false,
-          message: 'Customer mobile number is mandatory.',
-        });
+      let cleanPhone = null;
+      if (customerPhone && String(customerPhone).trim()) {
+        cleanPhone = normalizePhone(customerPhone);
+        if (!isValidIndianPhone(cleanPhone)) {
+          return res.status(400).json({
+            success: false,
+            message: 'Customer mobile number must be a valid 10-digit number.',
+          });
+        }
       }
 
-      if (!customerEmail || !String(customerEmail).trim()) {
-        return res.status(400).json({
-          success: false,
-          message: 'Customer email address is mandatory for registration. Placeholder emails are not permitted.',
-        });
+      let cleanEmail = null;
+      if (customerEmail && String(customerEmail).trim()) {
+        cleanEmail = normalizeEmail(customerEmail);
+        if (!isValidEmail(cleanEmail)) {
+          return res.status(400).json({
+            success: false,
+            message: 'Please provide a valid customer email address.',
+          });
+        }
+        if (isPlaceholderEmail(cleanEmail)) {
+          return res.status(400).json({
+            success: false,
+            message: 'Placeholder or fake email addresses are not permitted. Please enter the customer\'s real email address.',
+          });
+        }
       }
 
-      const cleanPhone = normalizePhone(customerPhone);
-      if (!isValidIndianPhone(cleanPhone)) {
-        return res.status(400).json({
-          success: false,
-          message: 'Customer mobile number must be a valid 10-digit number.',
-        });
-      }
-
-      const cleanEmail = normalizeEmail(customerEmail);
-      if (!isValidEmail(cleanEmail)) {
-        return res.status(400).json({
-          success: false,
-          message: 'Please provide a valid customer email address.',
-        });
-      }
-
-      if (isPlaceholderEmail(cleanEmail)) {
-        return res.status(400).json({
-          success: false,
-          message: 'Placeholder or fake email addresses are not permitted. Please enter the customer\'s real email address.',
-        });
-      }
-
-      const existingPhone = await User.findOne({
-        $or: [{ phone: cleanPhone }, { phone: `+91${cleanPhone}` }, { phone: `+91 ${cleanPhone}` }],
-      });
-      const existingEmail = await User.findOne({ email: cleanEmail });
+      const existingPhone = cleanPhone
+        ? await User.findOne({
+            $or: [{ phone: cleanPhone }, { phone: `+91${cleanPhone}` }, { phone: `+91 ${cleanPhone}` }],
+          })
+        : null;
+      const existingEmail = cleanEmail ? await User.findOne({ email: cleanEmail }) : null;
 
       if (existingPhone && existingEmail && existingPhone._id.toString() !== existingEmail._id.toString()) {
         return res.status(409).json({

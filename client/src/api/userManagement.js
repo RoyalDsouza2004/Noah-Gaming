@@ -22,6 +22,14 @@ export const userManagementApi = {
     return apiRequest(`/admin/users/${userId}`);
   },
 
+  // Create user directly (Admin only; name mandatory, phone & email optional)
+  createUser: async (data) => {
+    return apiRequest('/admin/users', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+
   // Update customer details (name, phone, email, notes, accountStatus)
   updateUserDetails: async (userId, data) => {
     return apiRequest(`/admin/users/${userId}`, {
@@ -102,10 +110,22 @@ export const userManagementApi = {
   },
 
   // Customer online conversion request OTP
-  requestOnlineConversionOtp: async (identifier, email) => {
+  requestOnlineConversionOtp: async (identifierOrPayload, email) => {
+    const payload =
+      typeof identifierOrPayload === 'object' && identifierOrPayload !== null
+        ? identifierOrPayload
+        : { identifier: identifierOrPayload, email };
     return apiRequest('/auth/conversion/request-otp', {
       method: 'POST',
-      body: JSON.stringify({ identifier, email }),
+      body: JSON.stringify(payload),
+    });
+  },
+
+  // Customer online Claim Your Profile: create standalone profile (without attaching existing bookings)
+  createNameOnlyProfile: async (data) => {
+    return apiRequest('/auth/claim/create-name-profile', {
+      method: 'POST',
+      body: JSON.stringify(data),
     });
   },
 

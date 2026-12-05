@@ -133,7 +133,14 @@ export const AuthModal = () => {
   const [convertCooldown, setConvertCooldown] = useState(0);
   const [submittingConversion, setSubmittingConversion] = useState(false);
   const [claimIdentifier, setClaimIdentifier] = useState('');
-  const [claimStep, setClaimStep] = useState('search'); // 'search' | 'otp'
+  const [claimName, setClaimName] = useState('');
+  const [claimPhone, setClaimPhone] = useState('');
+  const [claimEmail, setClaimEmail] = useState('');
+  const [claimNotFoundInfo, setClaimNotFoundInfo] = useState('');
+  const [claimCreatePassword, setClaimCreatePassword] = useState('');
+  const [showClaimCreatePassword, setShowClaimCreatePassword] = useState(false);
+  const [creatingNameProfile, setCreatingNameProfile] = useState(false);
+  const [claimStep, setClaimStep] = useState('search'); // 'search' | 'otp' | 'createNew'
   const [claimSearching, setClaimSearching] = useState(false);
 
   // Forgot password state
@@ -520,42 +527,47 @@ export const AuthModal = () => {
   const handleClaimSearchSubmit = async (e) => {
     if (e && e.preventDefault) e.preventDefault();
     setErrorMessage('');
+    setClaimNotFoundInfo('');
 
-    if (!claimIdentifier || !claimIdentifier.trim()) {
-      setErrorMessage('Please enter your registered email or mobile number.');
+    const cleanName = claimName.trim();
+    if (!cleanName || cleanName.length < 2) {
+      setErrorMessage('Full name is mandatory (at least 2 characters).');
       return;
     }
 
-    const cleanInput = claimIdentifier.trim();
-    const isEmail = cleanInput.includes('@');
+    const cleanPhone = claimPhone.trim().replace(/\D/g, '');
+    const cleanEmail = claimEmail.trim().toLowerCase();
 
-    if (isEmail) {
-      const emailRegex = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$/;
-      if (!emailRegex.test(cleanInput.toLowerCase())) {
-        setErrorMessage('Please enter a valid email address (e.g. name@example.com).');
-        return;
-      }
-    } else {
-      const digits = cleanInput.replace(/\D/g, '');
-      let normalizedPhone = digits;
-      if (digits.length === 12 && digits.startsWith('91')) {
-        normalizedPhone = digits.slice(2);
-      } else if (digits.length === 11 && digits.startsWith('0')) {
-        normalizedPhone = digits.slice(1);
-      }
-      if (normalizedPhone.length !== 10) {
-        setErrorMessage('Mobile number must be a valid 10-digit number (e.g. 9876543210).');
-        return;
-      }
-      if (!/^[6-9]\d{9}$/.test(normalizedPhone)) {
+    if (cleanPhone) {
+      if (cleanPhone.length !== 10 || !/^[6-9]\d{9}$/.test(cleanPhone)) {
         setErrorMessage('Mobile number must be a valid 10-digit number starting with 6, 7, 8, or 9.');
         return;
       }
     }
 
+    if (cleanEmail) {
+      const emailRegex = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$/;
+      if (!emailRegex.test(cleanEmail)) {
+        setErrorMessage('Please enter a valid email address (e.g. name@example.com).');
+        return;
+      }
+    }
+
+    // Name-only path: never match existing bookings by name alone; allow creating a new standalone profile
+    if (!cleanPhone && !cleanEmail) {
+      setClaimCreatePassword('');
+      setClaimNotFoundInfo('No mobile number or email entered. You can create a brand-new standalone profile below (existing walk-in bookings will not be attached).');
+      setClaimStep('createNew');
+      return;
+    }
+
     try {
       setClaimSearching(true);
-      const res = await userManagementApi.requestOnlineConversionOtp(cleanInput);
+      const res = await userManagementApi.requestOnlineConversionOtp({
+        name: cleanName,
+        phone: cleanPhone || null,
+        email: cleanEmail || null,
+      });
 
       if (res?.success) {
         setConversionData(res.data);
@@ -579,15 +591,59 @@ export const AuthModal = () => {
           showToast.success(`Verification code dispatched to ${res.data?.maskedEmail || 'your email'}!`);
         }
       } else {
-        setErrorMessage(res?.message || 'Failed to locate gaming profile.');
-        showToast.error(res?.message || 'Failed to locate gaming profile.');
+        setClaimNotFoundInfo(res?.message || 'No existing walk-in profile found matching those contact details.');
       }
     } catch (err) {
       const msg = err.message || 'Failed to locate profile';
+      if (msg.toLowerCase().includes('no existing') || msg.toLowerCase().includes('not found') || err?.status === 404) {
+        setClaimNotFoundInfo(msg);
+      } else {
+        setErrorMessage(msg);
+        showToast.error(msg);
+      }
+    } finally {
+      setClaimSearching(false);
+    }
+  };
+
+  // Create standalone profile from Claim Your Profile (without attaching any existing bookings)
+  const handleCreateNameOnlyProfile = async (e) => {
+    e.preventDefault();
+    setErrorMessage('');
+    if (!claimCreatePassword || claimCreatePassword.length < 6) {
+      setErrorMessage('Password must be at least 6 characters long.');
+      return;
+    }
+
+    const cleanPhone = claimPhone.trim().replace(/\D/g, '');
+    const cleanEmail = claimEmail.trim().toLowerCase();
+
+    try {
+      setCreatingNameProfile(true);
+      const res = await userManagementApi.createNameOnlyProfile({
+        name: claimName.trim(),
+        phone: cleanPhone || null,
+        email: cleanEmail || null,
+        password: claimCreatePassword,
+      });
+
+      if (res?.success && res?.data) {
+        if (setAuthData) {
+          setAuthData(res.data);
+        }
+        showToast.success('New profile created! Welcome to NOAH GAMING.');
+        setAuthModalOpen(false);
+      } else {
+        const msg = res?.message || 'Failed to create profile';
+        setErrorMessage(msg);
+        showToast.error(msg);
+      }
+    } catch (err) {
+      const msg = err.message || 'Failed to create profile';
       setErrorMessage(msg);
       showToast.error(msg);
     } finally {
-      setClaimSearching(false);
+      setCreatingNameProfile(false);
     }
   };
 
@@ -1023,6 +1079,11 @@ export const AuthModal = () => {
                   setAuthModalTab('convertGuest');
                   setClaimStep('search');
                   setClaimIdentifier('');
+                  setClaimName('');
+                  setClaimPhone('');
+                  setClaimEmail('');
+                  setClaimNotFoundInfo('');
+                  setClaimCreatePassword('');
                   setConversionData(null);
                   setErrorMessage('');
                 }}
@@ -1472,46 +1533,97 @@ export const AuthModal = () => {
         {/* ---------------- 4. GUEST CONVERSION / CLAIM YOUR PROFILE VIEW ---------------- */}
         {authModalTab === 'convertGuest' && (
           <div className="space-y-4">
-            {/* STEP 1: Search Profile by Email or Mobile Number (PART 1) */}
+            {/* STEP 1: Search Profile or Create New Profile */}
             {claimStep === 'search' && (
               <form onSubmit={handleClaimSearchSubmit} className="space-y-4">
                 <div className="p-3.5 rounded-xl bg-amber-500/15 border border-amber-500/30 text-xs text-amber-200">
-                  <span className="font-bold text-white block mb-0.5">Claim Your Walk-In Player Profile</span>
-                  Played at NOAH GAMING front desk? Enter your registered email address or mobile number to locate your account, verify ownership via email OTP, and claim your bookings.
+                  <span className="font-bold text-white block mb-0.5">Claim Your Profile</span>
+                  Enter your full name to get started. Add your mobile number or email address to locate and claim existing walk-in bookings via OTP, or continue with name only to create a new standalone profile.
                 </div>
 
                 <div>
                   <label className="block text-xs font-semibold uppercase tracking-wider text-[#C7A5A8] mb-1">
-                    Email or Mobile Number <span className="text-rose-400">*</span>
+                    Full Name <span className="text-rose-400">*</span>
                   </label>
                   <div className="relative">
-                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#C7A5A8]" />
+                    <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#C7A5A8]" />
                     <input
                       type="text"
                       required
-                      placeholder="Enter your registered email or mobile number"
-                      value={claimIdentifier}
-                      onChange={(e) => setClaimIdentifier(e.target.value)}
+                      placeholder="Enter your full name"
+                      value={claimName}
+                      onChange={(e) => setClaimName(e.target.value)}
                       className="w-full pl-9 pr-4 py-2.5 bg-[#171014] border border-[#49202C] rounded-xl text-sm text-[#FFF4E8] placeholder-[#C7A5A8]/50 focus:outline-none focus:border-[#851B2B]"
                     />
                   </div>
-                  <p className="text-[11px] text-[#C7A5A8]/70 mt-1">
-                    Accepts your 10-digit mobile number (e.g. 9876543210) or your registered email address.
-                  </p>
                 </div>
+
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-[#C7A5A8] mb-1">
+                    Mobile Number <span className="font-normal normal-case text-[#C7A5A8]/60">(Optional)</span>
+                  </label>
+                  <div className="relative">
+                    <Phone className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#C7A5A8]" />
+                    <input
+                      type="tel"
+                      maxLength={10}
+                      placeholder="Optional — 10-digit mobile number"
+                      value={claimPhone}
+                      onChange={(e) => setClaimPhone(e.target.value.replace(/\D/g, ''))}
+                      className="w-full pl-9 pr-4 py-2.5 bg-[#171014] border border-[#49202C] rounded-xl text-sm text-[#FFF4E8] font-mono placeholder-[#C7A5A8]/50 focus:outline-none focus:border-[#851B2B]"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-[#C7A5A8] mb-1">
+                    Email Address <span className="font-normal normal-case text-[#C7A5A8]/60">(Optional)</span>
+                  </label>
+                  <div className="relative">
+                    <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#C7A5A8]" />
+                    <input
+                      type="email"
+                      placeholder="Optional — player@example.com"
+                      value={claimEmail}
+                      onChange={(e) => setClaimEmail(e.target.value)}
+                      className="w-full pl-9 pr-4 py-2.5 bg-[#171014] border border-[#49202C] rounded-xl text-sm text-[#FFF4E8] placeholder-[#C7A5A8]/50 focus:outline-none focus:border-[#851B2B]"
+                    />
+                  </div>
+                </div>
+
+                {claimNotFoundInfo && (
+                  <div className="p-3.5 rounded-xl bg-slate-900/80 border border-amber-500/40 text-xs text-amber-200 space-y-2.5">
+                    <p className="leading-relaxed">{claimNotFoundInfo}</p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setErrorMessage('');
+                        setClaimCreatePassword('');
+                        setClaimStep('createNew');
+                      }}
+                      className="w-full py-2 px-3 rounded-lg bg-[#851B2B] hover:bg-[#6E1623] text-white font-bold text-xs flex items-center justify-center gap-1.5"
+                    >
+                      <User className="w-3.5 h-3.5" /> Create New Profile Instead
+                    </button>
+                  </div>
+                )}
 
                 <button
                   type="submit"
-                  disabled={claimSearching || !claimIdentifier.trim()}
+                  disabled={claimSearching || !claimName.trim()}
                   className="w-full py-2.5 px-4 bg-[#851B2B] hover:bg-[#6E1623] active:bg-[#5E121E] text-white font-bold rounded-xl shadow-lg shadow-[#851B2B]/25 transition-all font-heading flex items-center justify-center gap-2 disabled:opacity-50"
                 >
                   {claimSearching ? (
                     <>
                       <Loader2 className="w-4 h-4 animate-spin" /> Locating Profile...
                     </>
+                  ) : claimPhone.trim() || claimEmail.trim() ? (
+                    <>
+                      <Sparkles className="w-4 h-4 text-amber-400" /> Find Profile &amp; Send Verification Code
+                    </>
                   ) : (
                     <>
-                      <Sparkles className="w-4 h-4 text-amber-400" /> Find Profile & Send Verification Code
+                      <ArrowRight className="w-4 h-4" /> Continue with Name Only
                     </>
                   )}
                 </button>
@@ -1525,6 +1637,86 @@ export const AuthModal = () => {
                   className="w-full text-center text-xs text-[#C7A5A8] hover:text-white pt-1"
                 >
                   &larr; Back to Sign In
+                </button>
+              </form>
+            )}
+
+            {/* STEP 1b: Create New Standalone Profile (no bookings attached) */}
+            {claimStep === 'createNew' && (
+              <form onSubmit={handleCreateNameOnlyProfile} className="space-y-4">
+                <div className="p-3.5 rounded-xl bg-amber-500/15 border border-amber-500/30 text-xs text-amber-200 space-y-1">
+                  <span className="font-bold text-white block">Create New Profile</span>
+                  <p>
+                    {claimNotFoundInfo ||
+                      `Creating a new standalone profile for "${claimName.trim()}". Existing walk-in bookings will not be attached automatically.`}
+                  </p>
+                </div>
+
+                <div className="p-3 rounded-xl bg-[#171014] border border-[#49202C] text-xs space-y-1 text-[#C7A5A8]">
+                  <div>
+                    <span className="text-[#C7A5A8]/70">Full Name:</span>{' '}
+                    <strong className="text-[#FFF4E8]">{claimName.trim()}</strong>
+                  </div>
+                  <div>
+                    <span className="text-[#C7A5A8]/70">Mobile:</span>{' '}
+                    <span className="font-mono text-[#FFF4E8]">{claimPhone.trim() || 'Not provided'}</span>
+                  </div>
+                  <div>
+                    <span className="text-[#C7A5A8]/70">Email:</span>{' '}
+                    <span className="text-[#FFF4E8]">{claimEmail.trim() || 'Not provided'}</span>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-[#C7A5A8] mb-1">
+                    Create Password <span className="text-rose-400">*</span>
+                  </label>
+                  <div className="relative">
+                    <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#C7A5A8]" />
+                    <input
+                      type={showClaimCreatePassword ? 'text' : 'password'}
+                      required
+                      minLength={6}
+                      placeholder="Minimum 6 characters"
+                      value={claimCreatePassword}
+                      onChange={(e) => setClaimCreatePassword(e.target.value)}
+                      className="w-full pl-9 pr-10 py-2.5 bg-[#171014] border border-[#49202C] rounded-xl text-sm text-[#FFF4E8] placeholder-[#C7A5A8]/50 focus:outline-none focus:border-[#851B2B]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowClaimCreatePassword((prev) => !prev)}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-[#C7A5A8] hover:text-white"
+                    >
+                      {showClaimCreatePassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={creatingNameProfile || !claimCreatePassword || claimCreatePassword.length < 6}
+                  className="w-full py-2.5 px-4 bg-[#851B2B] hover:bg-[#6E1623] active:bg-[#5E121E] text-white font-bold rounded-xl shadow-lg shadow-[#851B2B]/25 transition-all font-heading flex items-center justify-center gap-2 disabled:opacity-50"
+                >
+                  {creatingNameProfile ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" /> Creating Profile...
+                    </>
+                  ) : (
+                    <>
+                      <UserCheck className="w-4 h-4" /> Create New Profile
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setClaimStep('search');
+                    setErrorMessage('');
+                  }}
+                  className="w-full text-center text-xs text-[#C7A5A8] hover:text-white pt-1"
+                >
+                  &larr; Edit Name / Contact Details
                 </button>
               </form>
             )}
