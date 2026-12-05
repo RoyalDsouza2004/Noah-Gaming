@@ -7,7 +7,7 @@ export const BUSINESS_INFO = {
   email: 'support@noahclubs.in',
   building: 'Shree Girija, 2nd Floor',
   locationShort: 'Shree Girija, 2nd Floor, Bajagoli, Karkala',
-  mapsUrl: 'https://maps.app.goo.gl/dbabxDveNV1eB7LG6',
+  mapsUrl: 'https://maps.app.goo.gl/5cdkP7hpwLL5upmu9',
   phones: [
     {
       label: 'Booking & Support',

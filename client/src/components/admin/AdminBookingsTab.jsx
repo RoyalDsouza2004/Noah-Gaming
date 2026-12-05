@@ -81,11 +81,12 @@ export const AdminBookingsTab = ({ devices, games, onRefreshData }) => {
     customerEmail: '',
     deviceId: devices[0]?._id || '',
     gameId: '',
+    pricingCategory: 'NON_EXCLUSIVE',
     bookingDate: todayStr,
     startTime: '14:00',
     duration: 1,
     numberOfPlayers: 1,
-    bookingType: 'SHARED',
+    bookingType: 'PRIVATE',
     notes: 'Walk-in customer booking at lounge counter',
   });
   const [walkinSubmitting, setWalkinSubmitting] = useState(false);
@@ -211,17 +212,25 @@ export const AdminBookingsTab = ({ devices, games, onRefreshData }) => {
 
     setWalkinSubmitting(true);
     try {
+      const selectedDev = devices.find((d) => d._id === walkinForm.deviceId);
+      const isPs5 = selectedDev?.deviceType === 'PS5';
+      const effectiveCategory = isPs5 ? (walkinForm.pricingCategory || 'NON_EXCLUSIVE') : 'NONE';
+      const isExclusive = effectiveCategory === 'EXCLUSIVE';
+
       const payload = {
         customerName: walkinForm.customerName.trim(),
         customerPhone: cleanPhone,
         customerEmail: cleanEmail,
         deviceId: walkinForm.deviceId,
         gameId: walkinForm.gameId || undefined,
+        pricingCategory: effectiveCategory,
+        gameClassification: effectiveCategory,
+        isVenueSelection: isPs5 && !walkinForm.gameId && !isExclusive,
         bookingDate: walkinForm.bookingDate,
         startTime: walkinForm.startTime,
         duration: Number(walkinForm.duration),
-        numberOfPlayers: Number(walkinForm.numberOfPlayers),
-        bookingType: walkinForm.bookingType,
+        numberOfPlayers: isExclusive || !isPs5 ? 1 : Number(walkinForm.numberOfPlayers),
+        bookingType: 'PRIVATE',
         notes: walkinForm.notes,
       };
 
@@ -236,11 +245,12 @@ export const AdminBookingsTab = ({ devices, games, onRefreshData }) => {
           customerEmail: '',
           deviceId: devices[0]?._id || '',
           gameId: '',
+          pricingCategory: 'NON_EXCLUSIVE',
           bookingDate: todayStr,
           startTime: '14:00',
           duration: 1,
           numberOfPlayers: 1,
-          bookingType: 'SHARED',
+          bookingType: 'PRIVATE',
           notes: 'Walk-in customer booking at lounge counter',
         });
         fetchBookings();
@@ -915,14 +925,23 @@ export const AdminBookingsTab = ({ devices, games, onRefreshData }) => {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1">Session Type *</label>
+                  <label className="block uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1">Session Category *</label>
                   <select
-                    value={walkinForm.bookingType}
-                    onChange={(e) => setWalkinForm({ ...walkinForm, bookingType: e.target.value })}
+                    value={walkinForm.pricingCategory}
+                    onChange={(e) => {
+                      const cat = e.target.value;
+                      setWalkinForm({
+                        ...walkinForm,
+                        pricingCategory: cat,
+                        bookingType: 'PRIVATE',
+                        numberOfPlayers: cat === 'EXCLUSIVE' ? 1 : walkinForm.numberOfPlayers,
+                        gameId: cat === 'EXCLUSIVE' ? '' : walkinForm.gameId,
+                      });
+                    }}
                     className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-[#171923] dark:text-white"
                   >
-                    <option value="SHARED">Shared (Joinable)</option>
-                    <option value="PRIVATE">Private (Full Station Lock)</option>
+                    <option value="NON_EXCLUSIVE">Normal Game (₹80/player/hr)</option>
+                    <option value="EXCLUSIVE">GTA 6 Exclusive (₹150/hr, 1P)</option>
                   </select>
                 </div>
 
@@ -931,11 +950,12 @@ export const AdminBookingsTab = ({ devices, games, onRefreshData }) => {
                   <input
                     type="number"
                     min="1"
-                    max="4"
+                    max={walkinForm.pricingCategory === 'EXCLUSIVE' ? '1' : '4'}
+                    disabled={walkinForm.pricingCategory === 'EXCLUSIVE'}
                     required
-                    value={walkinForm.numberOfPlayers}
+                    value={walkinForm.pricingCategory === 'EXCLUSIVE' ? 1 : walkinForm.numberOfPlayers}
                     onChange={(e) => setWalkinForm({ ...walkinForm, numberOfPlayers: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-[#171923] dark:text-white font-mono"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-[#171923] dark:text-white font-mono disabled:opacity-50"
                   />
                 </div>
               </div>

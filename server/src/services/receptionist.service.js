@@ -496,6 +496,8 @@ export async function createWalkInBooking({
   customerId,
   deviceId,
   gameId = null,
+  pricingCategory = null,
+  gameClassification = null,
   isVenueSelection = false,
   bookingType = 'PRIVATE',
   bookingDate,
@@ -514,12 +516,15 @@ export async function createWalkInBooking({
   const now = new Date();
   const todayIST = formatISTDate(now);
   const targetDate = bookingDate || todayIST;
+  const resolvedClassification = gameClassification || pricingCategory || null;
 
   // 1. Create booking using existing atomic booking engine (shared sessions disabled)
   const booking = await createBookingAtomic({
     customerId,
     deviceId,
     gameId: isVenueSelection ? null : gameId,
+    pricingCategory: resolvedClassification,
+    gameClassification: resolvedClassification,
     isVenueSelection: Boolean(isVenueSelection),
     bookingType: 'PRIVATE',
     bookingDate: targetDate,

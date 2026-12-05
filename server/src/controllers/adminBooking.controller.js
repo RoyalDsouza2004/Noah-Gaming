@@ -123,7 +123,10 @@ export const createBookingAdmin = async (req, res) => {
       customerEmail,
       deviceId,
       gameId,
-      bookingType = 'SHARED',
+      pricingCategory = null,
+      gameClassification = null,
+      isVenueSelection = false,
+      bookingType = 'PRIVATE',
       bookingDate,
       startTime,
       duration = 1,
@@ -207,10 +210,14 @@ export const createBookingAdmin = async (req, res) => {
       targetCustomerId = existing._id;
     }
 
+    const resolvedClassification = gameClassification || pricingCategory || null;
     const booking = await createBookingAtomic({
       customerId: targetCustomerId,
       deviceId,
       gameId,
+      pricingCategory: resolvedClassification,
+      gameClassification: resolvedClassification,
+      isVenueSelection: Boolean(isVenueSelection),
       bookingType,
       bookingDate,
       startTime,
