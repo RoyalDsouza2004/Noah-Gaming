@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { format12HourTime } from '../../utils/timeFormat.js';
 import {
+  User,
   Users,
   Search,
   Filter,
