@@ -474,8 +474,15 @@ export const createUserAdmin = async (req, res) => {
       }
     }
 
+    const isAdminCaller = req.user?.role === 'admin';
+    if (!isAdminCaller && role && role !== 'customer') {
+      return res.status(403).json({
+        success: false,
+        message: 'Only administrators can create staff or administrator accounts.',
+      });
+    }
     const allowedRoles = ['customer', 'receptionist', 'admin'];
-    const targetRole = allowedRoles.includes(role) ? role : 'customer';
+    const targetRole = isAdminCaller && allowedRoles.includes(role) ? role : 'customer';
     const tempPassword = `NoahPass_${Math.random().toString(36).slice(-8)}!1`;
 
     const newUser = await User.create({

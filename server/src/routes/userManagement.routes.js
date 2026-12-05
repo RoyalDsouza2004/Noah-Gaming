@@ -24,8 +24,8 @@ router.get('/check-duplicate', authenticate, requireStaff, checkDuplicateUser);
 // User List with search, filters, pagination (Staff & Admin)
 router.get('/', authenticate, requireStaff, getUsersList);
 
-// Create User directly (Strictly Admin only; name mandatory, phone & email optional)
-router.post('/', authenticate, requireAdmin, createUserAdmin);
+// Create User directly (Staff & Admin; name mandatory, phone & email optional; non-admin restricted to customer role)
+router.post('/', authenticate, requireStaff, createUserAdmin);
 
 // Merge accounts (Strictly Admin only)
 router.post('/merge', authenticate, requireAdmin, mergeDuplicateAccounts);

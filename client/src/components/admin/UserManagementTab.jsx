@@ -565,26 +565,25 @@ export const UserManagementTab = ({ isAdmin = false }) => {
               <RefreshCw className="w-4 h-4" />
             </button>
 
+            <button
+              type="button"
+              onClick={() => {
+                setCreateForm({ name: '', phone: '', email: '', role: 'customer', notes: '' });
+                setCreateModalOpen(true);
+              }}
+              className="px-3 py-2.5 rounded-xl text-xs font-bold font-heading uppercase tracking-wider bg-[#851B2B] hover:bg-[#6E1623] text-white transition-colors flex items-center gap-1.5 shadow-sm"
+            >
+              <User className="w-3.5 h-3.5" /> + Create User
+            </button>
+
             {isAdmin && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCreateForm({ name: '', phone: '', email: '', role: 'customer', notes: '' });
-                    setCreateModalOpen(true);
-                  }}
-                  className="px-3 py-2.5 rounded-xl text-xs font-bold font-heading uppercase tracking-wider bg-[#851B2B] hover:bg-[#6E1623] text-white transition-colors flex items-center gap-1.5 shadow-sm"
-                >
-                  <User className="w-3.5 h-3.5" /> + Create User
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMergeModalOpen(true)}
-                  className="px-3 py-2.5 rounded-xl text-xs font-bold font-heading uppercase tracking-wider bg-slate-50 dark:bg-[#171014] border border-amber-500/40 text-amber-800 dark:text-amber-300 hover:bg-amber-500/10 transition-colors flex items-center gap-1.5 shadow-sm"
-                >
-                  <GitMerge className="w-3.5 h-3.5" /> Merge Duplicate
-                </button>
-              </>
+              <button
+                type="button"
+                onClick={() => setMergeModalOpen(true)}
+                className="px-3 py-2.5 rounded-xl text-xs font-bold font-heading uppercase tracking-wider bg-slate-50 dark:bg-[#171014] border border-amber-500/40 text-amber-800 dark:text-amber-300 hover:bg-amber-500/10 transition-colors flex items-center gap-1.5 shadow-sm"
+              >
+                <GitMerge className="w-3.5 h-3.5" /> Merge Duplicate
+              </button>
             )}
           </div>
         </div>
@@ -1904,18 +1903,20 @@ export const UserManagementTab = ({ isAdmin = false }) => {
                 />
               </div>
 
-              <div>
-                <label className="block font-semibold text-[#C7A5A8] mb-1">Role</label>
-                <select
-                  value={createForm.role}
-                  onChange={(e) => setCreateForm({ ...createForm, role: e.target.value })}
-                  className="w-full px-3 py-2.5 rounded-xl bg-[#171014] border border-[#49202C] text-white focus:outline-none focus:border-[#851B2B]"
-                >
-                  <option value="customer">Customer</option>
-                  <option value="receptionist">Receptionist</option>
-                  <option value="admin">Administrator</option>
-                </select>
-              </div>
+              {isAdmin && (
+                <div>
+                  <label className="block font-semibold text-[#C7A5A8] mb-1">Role</label>
+                  <select
+                    value={createForm.role}
+                    onChange={(e) => setCreateForm({ ...createForm, role: e.target.value })}
+                    className="w-full px-3 py-2.5 rounded-xl bg-[#171014] border border-[#49202C] text-white focus:outline-none focus:border-[#851B2B]"
+                  >
+                    <option value="customer">Customer</option>
+                    <option value="receptionist">Receptionist</option>
+                    <option value="admin">Administrator</option>
+                  </select>
+                </div>
+              )}
 
               <div>
                 <label className="block font-semibold text-[#C7A5A8] mb-1">Notes <span className="font-normal text-[#C7A5A8]/60">(Optional)</span></label>
