@@ -14,6 +14,13 @@ import {
   revokeAllTrustedDevicesForUser,
   clearTrustedDeviceCookie,
 } from '../services/trustedDevice.service.js';
+import {
+  createAuthSession,
+  refreshAuthSession,
+  revokeCurrentSession,
+  revokeAllUserSessions,
+} from '../services/sessionAuth.service.js';
+import jwt from 'jsonwebtoken';
 import { ROLES } from '../config/constants.js';
 import {
   sendWelcomeEmail,
@@ -657,7 +664,7 @@ export const login = async (req, res) => {
         ipAddress: req.ip || '127.0.0.1',
       });
 
-      const token = user.generateAuthToken();
+      const { token, session } = await createAuthSession(req, res, user);
 
       return res.status(200).json({
         success: true,
@@ -665,6 +672,7 @@ export const login = async (req, res) => {
         data: {
           token,
           user: user.toSafeObject(),
+          session,
         },
       });
     }
@@ -690,7 +698,7 @@ export const login = async (req, res) => {
           ipAddress: req.ip || '127.0.0.1',
         });
 
-        const token = user.generateAuthToken();
+        const { token, session } = await createAuthSession(req, res, user);
 
         return res.status(200).json({
           success: true,
@@ -699,6 +707,7 @@ export const login = async (req, res) => {
             token,
             user: user.toSafeObject(),
             trustedDeviceUsed: true,
+            session,
           },
         });
       }
@@ -941,8 +950,8 @@ export const verifyCustomerLogin2FA = async (req, res) => {
       }
     }
 
-    // 6. Only now issue final JWT token
-    const token = user.generateAuthToken();
+    // 6. Create persistent sliding session + issue JWT token
+    const { token, session } = await createAuthSession(req, res, user);
 
     return res.status(200).json({
       success: true,
@@ -951,6 +960,7 @@ export const verifyCustomerLogin2FA = async (req, res) => {
         token,
         user: user.toSafeObject(),
         trustedDeviceSaved,
+        session,
       },
     });
   } catch (err) {
@@ -1196,7 +1206,7 @@ export const verifyRegistrationOtp = async (req, res) => {
       );
     }
 
-    const token = user.generateAuthToken();
+    const { token, session } = await createAuthSession(req, res, user);
 
     return res.status(200).json({
       success: true,
@@ -1204,6 +1214,7 @@ export const verifyRegistrationOtp = async (req, res) => {
       data: {
         token,
         user: user.toSafeObject(),
+        session,
       },
     });
   } catch (err) {
@@ -1601,7 +1612,7 @@ export const completeOtpAssistance = async (req, res) => {
       if (trustedDevice) trustedDeviceSaved = true;
     }
 
-    const token = user.generateAuthToken();
+    const { token, session } = await createAuthSession(req, res, user);
 
     return res.status(200).json({
       success: true,
@@ -1610,6 +1621,7 @@ export const completeOtpAssistance = async (req, res) => {
         token,
         user: user.toSafeObject(),
         trustedDeviceSaved,
+        session,
       },
     });
   } catch (err) {
@@ -2027,7 +2039,7 @@ export const verifyConversionOtpOnline = async (req, res) => {
       );
     }
 
-    const token = user.generateAuthToken();
+    const { token, session } = await createAuthSession(req, res, user);
 
     res.status(200).json({
       success: true,
@@ -2035,6 +2047,7 @@ export const verifyConversionOtpOnline = async (req, res) => {
       data: {
         token,
         user: user.toSafeObject(),
+        session,
       },
     });
   } catch (err) {
@@ -2374,6 +2387,7 @@ export const forgotPasswordVerifyOtp = async (req, res) => {
       await user.save();
 
       await revokeAllTrustedDevicesForUser(user._id, 'PASSWORD_RESET');
+      await revokeAllUserSessions(user._id, 'PASSWORD_RESET');
       clearTrustedDeviceCookie(req, res);
 
       await ActivityLog.create({
@@ -2508,6 +2522,7 @@ export const resetPasswordWithEmailToken = async (req, res) => {
     await user.save();
 
     await revokeAllTrustedDevicesForUser(user._id, 'PASSWORD_RESET');
+    await revokeAllUserSessions(user._id, 'PASSWORD_RESET');
     clearTrustedDeviceCookie(req, res);
 
     // Send confirmation email
@@ -2574,12 +2589,57 @@ export const getTrustedDeviceStatus = async (req, res) => {
 };
 
 /**
+ * POST /api/auth/refresh
+ * Silently refreshes access JWT using HttpOnly refresh cookie, enforcing sliding (7d) & absolute (20d) limits.
+ */
+export const refreshSession = async (req, res) => {
+  try {
+    const result = await refreshAuthSession(req, res);
+    return res.status(200).json({
+      success: true,
+      data: result,
+    });
+  } catch (err) {
+    return res.status(err.statusCode || 401).json({
+      success: false,
+      code: err.code || 'SESSION_EXPIRED',
+      message: err.message || 'Your session has expired. Please log in again.',
+    });
+  }
+};
+
+/**
  * POST /api/auth/logout
- * Ends the current session without revoking trusted-device registration.
+ * Immediately revokes the current server-side session & clears refresh cookie,
+ * while preserving Remember This Device registration.
  */
 export const logout = async (req, res) => {
-  return res.status(200).json({
-    success: true,
-    message: 'Logged out successfully.',
-  });
+  try {
+    let sid = null;
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      try {
+        const decoded = jwt.verify(
+          authHeader.split(' ')[1],
+          process.env.JWT_SECRET || 'nexus_gaming_lounge_secret_fallback',
+          { algorithms: ['HS256'], ignoreExpiration: true }
+        );
+        sid = decoded?.sid || null;
+      } catch {
+        // Ignore invalid bearer token on logout; refresh cookie still revokes session
+      }
+    }
+
+    await revokeCurrentSession(req, res, sid);
+
+    return res.status(200).json({
+      success: true,
+      message: 'Logged out successfully.',
+    });
+  } catch {
+    return res.status(200).json({
+      success: true,
+      message: 'Logged out successfully.',
+    });
+  }
 };

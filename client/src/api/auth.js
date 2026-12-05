@@ -21,7 +21,14 @@ export const authApi = {
   // Check whether current browser holds a trusted-device cookie (boolean only, no identity leaked)
   getTrustedDeviceStatus: () => apiRequest('/auth/trusted-device/status'),
 
-  // Logout session (preserves trusted-device cookie unless explicitly revoked)
+  // Refresh sliding session using HttpOnly refresh cookie
+  refresh: () =>
+    apiRequest('/auth/refresh', {
+      method: 'POST',
+      skipAuthRefresh: true,
+    }),
+
+  // Logout session (revokes server session, preserves trusted-device cookie)
   logout: () =>
     apiRequest('/auth/logout', {
       method: 'POST',

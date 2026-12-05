@@ -27,12 +27,34 @@ export const AuthProvider = ({ children }) => {
   const [assistanceStatus, setAssistanceStatus] = useState('PENDING'); // PENDING, AWAITING_ADMIN_ASSISTANCE, APPROVED, REJECTED, EXPIRED
   const [rejectionReason, setRejectionReason] = useState('');
 
-  // Validate existing token on mount
+  // Validate existing token on mount (or restore sliding session via HttpOnly refresh cookie)
   useEffect(() => {
+    const clearLocalSessionOnly = () => {
+      localStorage.removeItem('noah_auth_token');
+      localStorage.removeItem('nexus_auth_token');
+      localStorage.removeItem('noah_user');
+      setToken(null);
+      setUser(null);
+    };
+
     const verifyExistingToken = async () => {
       const storedToken = localStorage.getItem('noah_auth_token') || localStorage.getItem('nexus_auth_token');
       if (!storedToken) {
-        setLoading(false);
+        // Attempt silent restore from persistent HttpOnly refresh cookie (survives browser/storage clear)
+        try {
+          const refreshRes = await authApi.refresh();
+          if (refreshRes?.success && refreshRes.data?.token && refreshRes.data?.user) {
+            localStorage.setItem('noah_auth_token', refreshRes.data.token);
+            localStorage.setItem('nexus_auth_token', refreshRes.data.token);
+            localStorage.setItem('noah_user', JSON.stringify(refreshRes.data.user));
+            setToken(refreshRes.data.token);
+            setUser(refreshRes.data.user);
+          }
+        } catch {
+          // No active refresh cookie or server temporarily unavailable
+        } finally {
+          setLoading(false);
+        }
         return;
       }
 
@@ -41,19 +63,30 @@ export const AuthProvider = ({ children }) => {
         if (response.success && response.data?.user) {
           setUser(response.data.user);
           localStorage.setItem('noah_user', JSON.stringify(response.data.user));
-          setToken(storedToken);
+          setToken(localStorage.getItem('noah_auth_token') || storedToken);
         } else {
-          logout();
+          clearLocalSessionOnly();
         }
       } catch (err) {
-        console.warn('Session expired or invalid token:', err.message);
-        logout();
+        // Do NOT log the user out if the server is temporarily unreachable or network is offline
+        if (err?.status === 401 || err?.isAuthError) {
+          clearLocalSessionOnly();
+        } else {
+          console.warn('Session check deferred due to temporary connection issue:', err?.message);
+        }
       } finally {
         setLoading(false);
       }
     };
 
     verifyExistingToken();
+
+    const handleSessionExpired = () => {
+      clearLocalSessionOnly();
+      setOtpChallengeData(null);
+    };
+    window.addEventListener('noah:session-expired', handleSessionExpired);
+    return () => window.removeEventListener('noah:session-expired', handleSessionExpired);
   }, []);
 
   const openOtpVerificationModal = useCallback((challenge) => {

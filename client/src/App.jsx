@@ -49,6 +49,34 @@ function AppContent() {
   const [unreadCount, setUnreadCount] = useState(0);
   const [privacyPolicyOpen, setPrivacyPolicyOpen] = useState(false);
   const [complianceModal, setComplianceModal] = useState({ mode: null, token: null });
+  const [connectionIssue, setConnectionIssue] = useState(null);
+
+  useEffect(() => {
+    const onConnStatus = (e) => {
+      const { status, message } = e.detail || {};
+      if (status === 'online') {
+        setConnectionIssue(null);
+      } else if (status === 'offline' || status === 'server_down') {
+        setConnectionIssue({ status, message });
+      }
+    };
+    const onBrowserOffline = () => {
+      setConnectionIssue({
+        status: 'offline',
+        message: 'Unable to connect. Check your internet connection and try again.',
+      });
+    };
+    const onBrowserOnline = () => setConnectionIssue(null);
+
+    window.addEventListener('noah:connection-status', onConnStatus);
+    window.addEventListener('offline', onBrowserOffline);
+    window.addEventListener('online', onBrowserOnline);
+    return () => {
+      window.removeEventListener('noah:connection-status', onConnStatus);
+      window.removeEventListener('offline', onBrowserOffline);
+      window.removeEventListener('online', onBrowserOnline);
+    };
+  }, []);
 
   useEffect(() => {
     const openPrivacy = () => setPrivacyPolicyOpen(true);
@@ -757,6 +785,30 @@ function AppContent() {
       />
 
       <PrivacyConsentBanner onOpenPolicy={() => setPrivacyPolicyOpen(true)} />
+      {connectionIssue && (
+        <div
+          role="alert"
+          className="fixed top-20 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-lg px-4 py-3 rounded-2xl bg-white dark:bg-[#260D17] border border-rose-300 dark:border-[#851B2B] shadow-2xl flex items-center justify-between gap-3 text-xs"
+        >
+          <span className="text-slate-900 dark:text-[#FFF4E8] font-medium">
+            {connectionIssue.message}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              import('./api/auth.js').then(({ authApi }) =>
+                authApi
+                  .getHealth()
+                  .then(() => setConnectionIssue(null))
+                  .catch(() => {})
+              );
+            }}
+            className="px-3 py-1.5 rounded-lg bg-[#851B2B] hover:bg-[#6E1623] text-white font-bold shrink-0"
+          >
+            Retry
+          </button>
+        </div>
+      )}
       <PrivacyPolicyModal isOpen={privacyPolicyOpen} onClose={() => setPrivacyPolicyOpen(false)} />
       <ComplianceTokenModal
         mode={complianceModal.mode}

@@ -1,13 +1,5 @@
-/**
- * Resolves and normalizes the backend API base URL for both local development and production.
- *
- * Scenarios handled:
- * 1. Default (local dev): '' -> returns '/api' (proxied via Vite dev server to backend)
- * 2. Remote Render backend without /api: 'https://noah-gaming.onrender.com' -> 'https://noah-gaming.onrender.com/api'
- * 3. Remote Render backend with /api: 'https://noah-gaming.onrender.com/api' -> 'https://noah-gaming.onrender.com/api'
- * 4. Trailing slashes are stripped.
- * 5. Production guard: If VITE_API_URL is missing in production, warns clearly.
- */
+import { mapApiError, emitConnectionStatus } from '../utils/errorHandler.js';
+
 function resolveApiBaseUrl() {
   const envUrl = (
     import.meta.env.VITE_API_URL ||
@@ -29,20 +21,9 @@ function resolveApiBaseUrl() {
     return '/api';
   }
 
-  // Strip trailing slashes
   const cleanUrl = envUrl.replace(/\/+$/, '');
-
-  // Relative path (e.g. '/api')
-  if (cleanUrl.startsWith('/')) {
-    return cleanUrl;
-  }
-
-  // Remote URL already ending with /api
-  if (cleanUrl.endsWith('/api')) {
-    return cleanUrl;
-  }
-
-  // Remote URL without /api: append /api to match Express routes
+  if (cleanUrl.startsWith('/')) return cleanUrl;
+  if (cleanUrl.endsWith('/api')) return cleanUrl;
   return `${cleanUrl}/api`;
 }
 
@@ -52,12 +33,78 @@ export function getAuthToken() {
   return localStorage.getItem('noah_auth_token') || localStorage.getItem('nexus_auth_token');
 }
 
+function storeAuthToken(token) {
+  if (!token) return;
+  localStorage.setItem('noah_auth_token', token);
+  localStorage.setItem('nexus_auth_token', token);
+}
+
+let inFlightRefreshPromise = null;
+
 /**
- * Universal API Request Handler
- * Centralizes request execution, auth token injection, error handling, and URL normalization.
+ * Single-flight refresh call: concurrent 401 responses share one /auth/refresh request
+ * so token rotation never causes accidental logouts.
  */
-export async function apiRequest(endpoint, { method = 'GET', body = null, headers = {} } = {}) {
-  // Guard against missing production API URL on remote hosting (prevents hitting Vercel's domain for /api routes)
+export async function refreshAccessTokenSingleFlight() {
+  if (inFlightRefreshPromise) {
+    return inFlightRefreshPromise;
+  }
+
+  inFlightRefreshPromise = (async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    try {
+      const res = await fetch(`${API_BASE_URL}/auth/refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        signal: controller.signal,
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success || !data?.data?.token) {
+        const mapped = mapApiError(null, { status: res.status, data });
+        const err = new Error(mapped.message);
+        Object.assign(err, mapped);
+        throw err;
+      }
+      storeAuthToken(data.data.token);
+      if (data.data.user) {
+        localStorage.setItem('noah_user', JSON.stringify(data.data.user));
+      }
+      emitConnectionStatus('online');
+      return data.data;
+    } catch (err) {
+      const mapped = mapApiError(err);
+      if (mapped.isNetworkError) emitConnectionStatus('offline', mapped.message);
+      else if (mapped.isServerUnavailable) emitConnectionStatus('server_down', mapped.message);
+      const wrapped = new Error(mapped.message);
+      Object.assign(wrapped, mapped);
+      throw wrapped;
+    } finally {
+      clearTimeout(timer);
+      inFlightRefreshPromise = null;
+    }
+  })();
+
+  return inFlightRefreshPromise;
+}
+
+const SKIP_REFRESH_PATHS = new Set([
+  '/auth/login',
+  '/auth/register',
+  '/auth/refresh',
+  '/auth/logout',
+  '/auth/login-2fa/verify',
+  '/auth/register/verify-otp',
+]);
+
+/**
+ * Universal API Request Handler with timeout, single-flight sliding refresh, and centralized error mapping.
+ */
+export async function apiRequest(
+  endpoint,
+  { method = 'GET', body = null, headers = {}, timeoutMs = 20000, skipAuthRefresh = false, _isRetry = false } = {}
+) {
   if (
     import.meta.env.PROD &&
     typeof window !== 'undefined' &&
@@ -66,16 +113,12 @@ export async function apiRequest(endpoint, { method = 'GET', body = null, header
     (!API_BASE_URL || API_BASE_URL === '/api')
   ) {
     throw new Error(
-      'Production API URL is not configured. Please define VITE_API_URL (e.g. https://noah-gaming.onrender.com) in your Vercel project environment variables and redeploy.'
+      'Production API URL is not configured. Please define VITE_API_URL in your hosting environment variables.'
     );
   }
 
   const token = getAuthToken();
-
-  // Normalize endpoint with leading slash
   let cleanEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
-
-  // Prevent duplicate '/api' if both API_BASE_URL and endpoint start with it
   if (API_BASE_URL.endsWith('/api') && cleanEndpoint.startsWith('/api/')) {
     cleanEndpoint = cleanEndpoint.substring(4);
   }
@@ -86,54 +129,70 @@ export async function apiRequest(endpoint, { method = 'GET', body = null, header
     ...headers,
   };
 
+  const controller = new AbortController();
+  const timeoutTimer = setTimeout(() => controller.abort(), timeoutMs);
+
   const config = {
     method,
     headers: defaultHeaders,
     credentials: 'include',
+    signal: controller.signal,
     ...(body ? { body: typeof body === 'string' ? body : JSON.stringify(body) } : {}),
   };
 
   try {
     const url = `${API_BASE_URL}${cleanEndpoint}`;
     const res = await fetch(url, config);
+    clearTimeout(timeoutTimer);
 
-    // Safely parse JSON or text response
     const contentType = res.headers.get('content-type') || '';
     let data = null;
-    const isJson = contentType.includes('application/json');
-
-    if (isJson) {
+    if (contentType.includes('application/json')) {
       data = await res.json().catch(() => null);
     } else {
       const rawText = await res.text().catch(() => '');
       const isHtml = /<html|<!doctype/i.test(rawText);
-      const cleanMsg = isHtml
-        ? `Server returned HTTP ${res.status} (${res.statusText || 'HTML Error'}). Verify backend status at ${API_BASE_URL}.`
-        : (rawText.trim() || `HTTP ${res.status}`);
-      data = { message: cleanMsg };
+      data = { message: isHtml ? '' : rawText.trim() };
     }
 
     if (!res.ok) {
-      const errorMsg =
-        data?.message ||
-        data?.errors?.[0]?.message ||
-        `Request failed with status ${res.status}`;
-      const error = new Error(errorMsg);
-      error.status = res.status;
+      // Automatic sliding-session recovery on 401 (if eligible)
+      const basePath = cleanEndpoint.split('?')[0];
+      if (res.status === 401 && !skipAuthRefresh && !_isRetry && !SKIP_REFRESH_PATHS.has(basePath)) {
+        try {
+          await refreshAccessTokenSingleFlight();
+          return apiRequest(endpoint, { method, body, headers, timeoutMs, skipAuthRefresh, _isRetry: true });
+        } catch (refreshErr) {
+          if (refreshErr.status === 401 && typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('noah:session-expired'));
+          }
+          throw refreshErr;
+        }
+      }
+
+      const mapped = mapApiError(null, { status: res.status, data });
+      if (mapped.isServerUnavailable) {
+        emitConnectionStatus('server_down', mapped.message);
+      }
+      const error = new Error(mapped.message);
+      Object.assign(error, mapped);
       error.data = data;
       throw error;
     }
 
+    emitConnectionStatus('online');
     return data;
   } catch (err) {
-    if (err.name === 'TypeError' && err.message.toLowerCase().includes('fetch')) {
-      const networkErr = new Error(
-        `Unable to reach backend at ${API_BASE_URL || 'server'}. Please ensure Render is awake and CORS_ORIGIN includes this domain.`
-      );
-      networkErr.originalError = err;
-      networkErr.status = 0;
-      throw networkErr;
+    clearTimeout(timeoutTimer);
+    if (err?.code && err?.status !== undefined && err?.retryable !== undefined) {
+      throw err;
     }
-    throw err;
+    const mapped = mapApiError(err);
+    if (mapped.isNetworkError) emitConnectionStatus('offline', mapped.message);
+    else if (mapped.isServerUnavailable) emitConnectionStatus('server_down', mapped.message);
+    const wrapped = new Error(mapped.message);
+    Object.assign(wrapped, mapped);
+    wrapped.originalError = err;
+    throw wrapped;
   }
 }

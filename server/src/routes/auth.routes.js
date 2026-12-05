@@ -19,6 +19,7 @@ import {
   requestPasswordResetEmail,
   resetPasswordWithEmailToken,
   getTrustedDeviceStatus,
+  refreshSession,
   logout,
 } from '../controllers/auth.controller.js';
 import { authenticate } from '../middlewares/auth.js';
@@ -87,6 +88,7 @@ const updateProfileValidation = [
 // Routes
 router.post('/register', authLimiter, registerValidation, validate, register);
 router.post('/login', authLimiter, loginValidation, validate, login);
+router.post('/refresh', apiLimiter, refreshSession);
 router.post('/logout', logout);
 router.get('/trusted-device/status', apiLimiter, getTrustedDeviceStatus);
 

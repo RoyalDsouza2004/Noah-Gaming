@@ -35,10 +35,17 @@ import { authenticate } from './middlewares/auth.js';
 import { requireAdmin } from './middlewares/rbac.js';
 import { apiLimiter } from './middlewares/rateLimiter.js';
 import { sanitizeInput } from './middlewares/sanitize.js';
+import {
+  requestIdMiddleware,
+  dbAvailabilityGuard,
+  notFoundHandler,
+  globalErrorHandler,
+} from './middlewares/errorHandler.js';
 
 const app = express();
 
 app.set('trust proxy', 1);
+app.use(requestIdMiddleware);
 
 // Security headers with cross-origin resource policy
 app.use(
@@ -113,8 +120,9 @@ if (process.env.NODE_ENV !== 'test') {
   app.use(morgan('dev'));
 }
 
-// Global API rate limiting
+// Global API rate limiting & DB availability guard
 app.use('/api/', apiLimiter);
+app.use('/api/', dbAvailabilityGuard);
 
 // Mount core routes
 app.use('/api/health', healthRoutes);
@@ -159,29 +167,8 @@ app.get('/', (req, res) => {
   });
 });
 
-// 404 Not Found Handler
-app.use((req, res) => {
-  res.status(404).json({
-    success: false,
-    message: `API endpoint '${req.method} ${req.originalUrl}' not found.`,
-  });
-});
-
-// Global Error Handler
-app.use((err, req, res, next) => {
-  if (err.message && err.message.includes('CORS policy')) {
-    return res.status(403).json({
-      success: false,
-      message: err.message,
-    });
-  }
-  console.error('[Global Error]', err);
-  const statusCode = err.statusCode || err.status || 500;
-  res.status(statusCode).json({
-    success: false,
-    message: err.message || 'Internal Server Error',
-    ...(process.env.NODE_ENV === 'development' && { stack: err.stack }),
-  });
-});
+// 404 Not Found Handler & Centralized Error Handler
+app.use(notFoundHandler);
+app.use(globalErrorHandler);
 
 export default app;

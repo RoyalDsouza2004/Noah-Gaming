@@ -16,6 +16,7 @@ import {
   clearTrustedDeviceCookie,
   revokeAllTrustedDevicesForUser,
 } from '../services/trustedDevice.service.js';
+import { revokeAllUserSessions, clearRefreshCookie } from '../services/sessionAuth.service.js';
 import { deleteCloudinaryAsset } from '../services/cloudinary.service.js';
 import { sendPasswordResetConfirmationEmail } from '../services/email.service.js';
 
@@ -227,7 +228,9 @@ export const changePassword = async (req, res) => {
     await user.save();
 
     await revokeAllTrustedDevicesForUser(user._id, 'PASSWORD_CHANGED');
+    await revokeAllUserSessions(user._id, 'PASSWORD_CHANGED');
     clearTrustedDeviceCookie(req, res);
+    clearRefreshCookie(req, res);
 
     await ActivityLog.create({
       userId: user._id,

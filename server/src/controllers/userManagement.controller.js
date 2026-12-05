@@ -12,6 +12,7 @@ import ActivityLog from '../models/ActivityLog.js';
 import TrustedDevice from '../models/TrustedDevice.js';
 import ParentalConsent from '../models/ParentalConsent.js';
 import { revokeAllTrustedDevicesForUser } from '../services/trustedDevice.service.js';
+import { revokeAllUserSessions } from '../services/sessionAuth.service.js';
 import { calculateAgeFromDob, getTodayISTParts } from '../utils/ageVerification.js';
 import { escapeRegex } from '../utils/regex.js';
 import { ROLES } from '../config/constants.js';
@@ -537,6 +538,7 @@ export const updateUserDetails = async (req, res) => {
         user.isActive = upperStatus === 'ACTIVE';
         if (upperStatus !== 'ACTIVE') {
           await revokeAllTrustedDevicesForUser(user._id, `ACCOUNT_${upperStatus}`);
+          await revokeAllUserSessions(user._id, `ACCOUNT_${upperStatus}`);
         }
       }
     }
