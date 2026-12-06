@@ -915,9 +915,13 @@ export const AdminBookingsTab = ({ devices, games, onRefreshData }) => {
                     onChange={(e) => setWalkinForm({ ...walkinForm, duration: e.target.value })}
                     className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-[#171923] dark:text-white"
                   >
+                    <option value="0.5">30 Minutes</option>
                     <option value="1">1 Hour</option>
+                    <option value="1.5">1 Hour 30 Minutes</option>
                     <option value="2">2 Hours</option>
+                    <option value="2.5">2 Hours 30 Minutes</option>
                     <option value="3">3 Hours</option>
+                    <option value="3.5">3 Hours 30 Minutes</option>
                     <option value="4">4 Hours</option>
                   </select>
                 </div>

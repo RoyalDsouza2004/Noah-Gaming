@@ -318,10 +318,15 @@ export async function extendGamingSession({
 
   const booking = await Booking.findById(session.booking._id).populate('device game');
 
-  // Conflict check with future bookings on this physical device
+  const targetDeviceIds =
+    Array.isArray(booking.devices) && booking.devices.length > 0
+      ? booking.devices.map((d) => d._id || d)
+      : [booking.device._id];
+
+  // Conflict check with future bookings on physical device(s)
   const conflict = await Booking.findOne({
     _id: { $ne: booking._id },
-    device: booking.device._id,
+    $or: [{ device: { $in: targetDeviceIds } }, { devices: { $in: targetDeviceIds } }],
     bookingStatus: { $in: ['CONFIRMED', 'PENDING'] },
     startAt: { $lt: newEndAt },
     endAt: { $gt: previousEndAt },
@@ -329,7 +334,7 @@ export async function extendGamingSession({
 
   if (conflict) {
     const err = new Error(
-      `Device conflict detected: ${booking.device.name} is reserved by another booking (${conflict.bookingId}) starting at ${conflict.startTime} IST.`
+      `Device conflict detected: ${booking.isCombinedBooking ? 'One of the PS5 consoles' : booking.device.name} is reserved by another booking (${conflict.bookingId}) starting at ${conflict.startTime} IST.`
     );
     err.status = 409;
     throw err;
@@ -338,7 +343,12 @@ export async function extendGamingSession({
   // Calculate pricing for extension
   const pricingResult = await calculateSessionPrice({
     deviceId: booking.device._id,
-    gameId: booking.game?._id || null,
+    gameId: booking.isVenueSelection ? null : (booking.game?._id || null),
+    pricingCategory: booking.gameClassification || null,
+    gameClassification: booking.gameClassification || null,
+    isVenueSelection: Boolean(booking.isVenueSelection),
+    isCombinedBooking: Boolean(booking.isCombinedBooking),
+    deviceIds: targetDeviceIds,
     playersCount: booking.numberOfPlayers || 1,
     durationMinutes: Math.round(parsedDuration * 60),
   });

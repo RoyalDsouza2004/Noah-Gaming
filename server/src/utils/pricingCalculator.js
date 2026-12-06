@@ -21,6 +21,55 @@ import Game from '../models/Game.js';
  * Resolves the active standard PS5 pricing rule for a specific PS5 device,
  * checking device-specific overrides before falling back to the global PS5 rule.
  */
+/**
+ * Resolves the authoritative additional 30-minute charge in paise for a pricing rule.
+ * Defaults: Normal PS5 = 5000 paise (₹50), GTA 6 Exclusive = 8000 paise (₹80), Pool = half of hourly rate.
+ */
+export function resolveHalfHourAmountPaise(pricingRule, gameClassification = 'NON_EXCLUSIVE', deviceType = 'PS5') {
+  if (
+    pricingRule &&
+    pricingRule.halfHourAmount !== null &&
+    pricingRule.halfHourAmount !== undefined &&
+    Number(pricingRule.halfHourAmount) >= 0
+  ) {
+    return Math.round(Number(pricingRule.halfHourAmount));
+  }
+  if (gameClassification === 'EXCLUSIVE' || pricingRule?.deviceType === 'EXCLUSIVE') {
+    return 8000; // ₹80
+  }
+  if (deviceType === 'PS5' || pricingRule?.deviceType === 'PS5') {
+    return 5000; // ₹50
+  }
+  return Math.round((pricingRule?.amount || 15000) / 2);
+}
+
+/**
+ * Computes duration cost in integer paise using:
+ * Total = (Number of complete hours * hourlyRate) + (Additional 30-minute charge, if applicable)
+ * Multiplies by player count for PER_PLAYER_HOURLY billing.
+ */
+export function computeDurationCostPaise({
+  hourlyPaise,
+  halfHourPaise,
+  durationMinutes,
+  players = 1,
+  billingType = 'PER_PLAYER_HOURLY',
+}) {
+  const mins = Math.max(0, Math.round(Number(durationMinutes) || 0));
+  const completeHours = Math.floor(mins / 60);
+  const remainingMinutes = mins % 60;
+  const hasHalfHour = remainingMinutes >= 30;
+  const unitTotalPaise = (completeHours * hourlyPaise) + (hasHalfHour ? halfHourPaise : 0);
+
+  if (billingType === 'PER_DEVICE_HOURLY') {
+    return Math.round(unitTotalPaise);
+  }
+  if (billingType === 'FIXED_SESSION') {
+    return Math.round(hourlyPaise);
+  }
+  return Math.round(unitTotalPaise * Math.max(1, players));
+}
+
 export async function resolvePs5StandardRuleForDevice(deviceId) {
   let rule = null;
   if (deviceId) {
@@ -46,7 +95,8 @@ export async function resolvePs5StandardRuleForDevice(deviceId) {
       name: 'PS5 Standard Hourly Rate',
       deviceType: 'PS5',
       billingType: 'PER_PLAYER_HOURLY',
-      amount: 7000,
+      amount: 8000,
+      halfHourAmount: 5000,
       currency: 'INR',
     };
   }
@@ -128,7 +178,8 @@ export async function calculateSessionPrice({
         name: 'PS5 Exclusive Hourly Rate',
         deviceType: 'EXCLUSIVE',
         billingType: 'PER_PLAYER_HOURLY',
-        amount: 15000, // ₹150 per player per hour in paise
+        amount: 15000, // ₹150 per hour in paise
+        halfHourAmount: 8000, // ₹80 additional 30-min charge in paise
         currency: 'INR',
       };
     }
@@ -140,13 +191,15 @@ export async function calculateSessionPrice({
     const dev1 = combinedDevices[0] || device;
     const dev2 = combinedDevices[1] || null;
     const standardRule = await resolvePs5StandardRuleForDevice(null);
-    const combinedAmountPaise = Math.round(standardRule.amount || 7000);
+    const combinedAmountPaise = Math.round(standardRule.amount || 8000);
+    const combinedHalfHourPaise = resolveHalfHourAmountPaise(standardRule, 'NON_EXCLUSIVE', 'PS5');
     pricingRule = {
       _id: standardRule._id || null,
       name: 'Combined Both PS5 Hourly Rate',
       deviceType: 'PS5',
       billingType: 'PER_PLAYER_HOURLY',
       amount: combinedAmountPaise,
+      halfHourAmount: combinedHalfHourPaise,
       currency: standardRule.currency || 'INR',
     };
     combinedBreakdown = {
@@ -155,6 +208,8 @@ export async function calculateSessionPrice({
       station2Name: dev2?.name || 'PS5 Station 2',
       combinedRatePaise: combinedAmountPaise,
       combinedRateRupees: combinedAmountPaise / 100,
+      combinedHalfHourRatePaise: combinedHalfHourPaise,
+      combinedHalfHourRateRupees: combinedHalfHourPaise / 100,
     };
   } else if (!pricingRule && device.deviceType === 'PS5') {
     pricingRule = await resolvePs5StandardRuleForDevice(device._id);
@@ -186,37 +241,34 @@ export async function calculateSessionPrice({
   }
 
   if (!pricingRule) {
-    // Default system fallback in paise: ₹70 per player per hour for PS5, ₹150 for POOL
+    // Default system fallback in paise: ₹80 per player per hour for PS5 (₹50 half-hour), ₹150 for POOL
     const isPool = device.deviceType === 'POOL';
     pricingRule = {
       name: 'Default Fallback Pricing',
       billingType: isPool ? 'PER_DEVICE_HOURLY' : 'PER_PLAYER_HOURLY',
-      amount: isPool ? 15000 : 7000, // 15000 paise = ₹150, 7000 paise = ₹70
+      amount: isPool ? 15000 : 8000, // 15000 paise = ₹150, 8000 paise = ₹80
+      halfHourAmount: isPool ? 7500 : 5000,
       currency: 'INR',
     };
   }
 
-  const hours = Math.max(0.25, durationMinutes / 60);
+  const hours = Math.max(0.5, durationMinutes / 60);
   // GTA 6 / Exclusive PS5 is strictly single-player (1 player max)
   const players = gameClassification === 'EXCLUSIVE' ? 1 : Math.max(1, playersCount);
-  let totalAmountPaise = 0;
+  const halfHourAmountPaise = resolveHalfHourAmountPaise(pricingRule, gameClassification, device.deviceType);
+  const completeHours = Math.floor(Math.round(durationMinutes) / 60);
+  const hasHalfHour = (Math.round(durationMinutes) % 60) >= 30;
 
   // On PS5 consoles, all gaming sessions (Exclusive and Non-Exclusive) calculate per player per hour
   const effectiveBillingType = device.deviceType === 'PS5' ? 'PER_PLAYER_HOURLY' : pricingRule.billingType;
 
-  switch (effectiveBillingType) {
-    case 'PER_PLAYER_HOURLY':
-      totalAmountPaise = Math.round(pricingRule.amount * hours * players);
-      break;
-    case 'PER_DEVICE_HOURLY':
-      totalAmountPaise = Math.round(pricingRule.amount * hours);
-      break;
-    case 'FIXED_SESSION':
-      totalAmountPaise = Math.round(pricingRule.amount);
-      break;
-    default:
-      totalAmountPaise = Math.round(pricingRule.amount * hours * players);
-  }
+  const totalAmountPaise = computeDurationCostPaise({
+    hourlyPaise: pricingRule.amount,
+    halfHourPaise: halfHourAmountPaise,
+    durationMinutes,
+    players,
+    billingType: effectiveBillingType,
+  });
 
   const standardAmountPaise = totalAmountPaise; // Store original before membership discount
 
@@ -316,22 +368,33 @@ export async function calculateSessionPrice({
     }
   }
 
-  const isPerPlayerPricing = pricingRule.billingType === 'PER_PLAYER_HOURLY';
+  const isPerPlayerPricing = effectiveBillingType === 'PER_PLAYER_HOURLY';
+  const singlePlayerStandardPaise = computeDurationCostPaise({
+    hourlyPaise: pricingRule.amount,
+    halfHourPaise: halfHourAmountPaise,
+    durationMinutes,
+    players: 1,
+    billingType: effectiveBillingType,
+  });
   const memberCostPaise = isPerPlayerPricing
-    ? Math.max(0, Math.round(pricingRule.amount * hours) - membershipDiscountPaise)
+    ? Math.max(0, singlePlayerStandardPaise - membershipDiscountPaise)
     : payableAmountPaise;
   const additionalPlayersCostPaise = isPerPlayerPricing
-    ? Math.round(pricingRule.amount * hours * Math.max(0, players - 1))
+    ? Math.round(singlePlayerStandardPaise * Math.max(0, players - 1))
     : 0;
 
   return {
     pricingRule: {
       id: pricingRule._id,
       name: pricingRule.name,
-      billingType: pricingRule.billingType,
+      billingType: effectiveBillingType,
       ratePerUnitPaise: pricingRule.amount,
       ratePerUnitRupees: pricingRule.amount / 100,
+      halfHourRatePaise: halfHourAmountPaise,
+      halfHourRateRupees: halfHourAmountPaise / 100,
     },
+    completeHours,
+    hasHalfHour,
     gameClassification,
     isVenueSelection: effectiveVenueSelection,
     durationMinutes,

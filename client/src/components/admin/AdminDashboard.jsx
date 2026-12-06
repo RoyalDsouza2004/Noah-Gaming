@@ -152,8 +152,9 @@ export const AdminDashboard = ({ initialTab = 'overview', onClose }) => {
     name: '',
     deviceType: 'PS5',
     billingType: 'PER_PLAYER_HOURLY',
-    amountInRupees: 70,
-    minimumDuration: 60,
+    amountInRupees: 80,
+    halfHourAmountInRupees: 50,
+    minimumDuration: 30,
     maximumDuration: 240,
     status: 'ACTIVE',
   });
@@ -1412,8 +1413,9 @@ export const AdminDashboard = ({ initialTab = 'overview', onClose }) => {
                   name: '',
                   deviceType: 'PS5',
                   billingType: 'PER_PLAYER_HOURLY',
-                  amountInRupees: 70,
-                  minimumDuration: 60,
+                  amountInRupees: 80,
+                  halfHourAmountInRupees: 50,
+                  minimumDuration: 30,
                   maximumDuration: 240,
                   status: 'ACTIVE',
                 });
@@ -1433,20 +1435,28 @@ export const AdminDashboard = ({ initialTab = 'overview', onClose }) => {
                   <th className="py-3.5 px-4">Plan Name</th>
                   <th className="py-3.5 px-4">Device / Target</th>
                   <th className="py-3.5 px-4">Billing Model</th>
-                  <th className="py-3.5 px-4">Amount (Rupees)</th>
-                  <th className="py-3.5 px-4">Precision (Paise)</th>
+                  <th className="py-3.5 px-4">Hourly Rate</th>
+                  <th className="py-3.5 px-4">+30 Min Rate</th>
                   <th className="py-3.5 px-4">Status</th>
                   <th className="py-3.5 px-4 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/60">
-                {pricingPlans.map((pr) => (
+                {pricingPlans.map((pr) => {
+                  const defaultHalfHour = pr.deviceType === 'EXCLUSIVE' || /exclusive|gta/i.test(pr.name || '') ? 80 : pr.deviceType === 'PS5' ? 50 : Math.round((pr.amount / 100) / 2);
+                  const halfHourRupees = pr.halfHourAmount !== null && pr.halfHourAmount !== undefined ? pr.halfHourAmount / 100 : defaultHalfHour;
+                  return (
                   <tr key={pr._id} className="hover:bg-slate-900/40 transition-colors">
                     <td className="py-3.5 px-4 font-bold text-white font-sans">{pr.name}</td>
                     <td className="py-3.5 px-4 text-[#FFF4E8]">{pr.deviceType}</td>
                     <td className="py-3.5 px-4 text-slate-300 font-sans">{pr.billingType}</td>
-                    <td className="py-3.5 px-4 font-bold text-emerald-400">₹{pr.amount / 100}</td>
-                    <td className="py-3.5 px-4 text-slate-400">{pr.amount} paise</td>
+                    <td className="py-3.5 px-4 font-bold text-emerald-400">₹{pr.amount / 100}/hr</td>
+                    <td className="py-3.5 px-4 font-bold text-[#D7FF00]">
+                      ₹{halfHourRupees}/30m
+                      {pr.halfHourAmount === null || pr.halfHourAmount === undefined ? (
+                        <span className="ml-1 text-[10px] font-sans font-normal text-slate-400">(default)</span>
+                      ) : null}
+                    </td>
                     <td className="py-3.5 px-4">
                       <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/15 text-emerald-400">
                         {pr.status}
@@ -1462,7 +1472,8 @@ export const AdminDashboard = ({ initialTab = 'overview', onClose }) => {
                               deviceType: pr.deviceType,
                               billingType: pr.billingType,
                               amountInRupees: pr.amount / 100,
-                              minimumDuration: pr.minimumDuration || 60,
+                              halfHourAmountInRupees: halfHourRupees,
+                              minimumDuration: pr.minimumDuration || 30,
                               maximumDuration: pr.maximumDuration || 240,
                               status: pr.status,
                             });
@@ -1481,7 +1492,8 @@ export const AdminDashboard = ({ initialTab = 'overview', onClose }) => {
                       </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -2226,7 +2238,7 @@ export const AdminDashboard = ({ initialTab = 'overview', onClose }) => {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block uppercase tracking-wider text-slate-400 mb-1">Target Device</label>
                   <select
@@ -2242,7 +2254,7 @@ export const AdminDashboard = ({ initialTab = 'overview', onClose }) => {
                 </div>
 
                 <div>
-                  <label className="block uppercase tracking-wider text-slate-400 mb-1">Rate (₹ Rupees)</label>
+                  <label className="block uppercase tracking-wider text-slate-400 mb-1">Hourly Rate (₹)</label>
                   <input
                     type="number"
                     min={0}
@@ -2251,6 +2263,21 @@ export const AdminDashboard = ({ initialTab = 'overview', onClose }) => {
                     value={pricingForm.amountInRupees}
                     onChange={(e) =>
                       setPricingForm({ ...pricingForm, amountInRupees: parseFloat(e.target.value) || 0 })
+                    }
+                    className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-white font-mono"
+                  />
+                </div>
+
+                <div>
+                  <label className="block uppercase tracking-wider text-slate-400 mb-1">+30 Min Rate (₹)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step={1}
+                    required
+                    value={pricingForm.halfHourAmountInRupees ?? 50}
+                    onChange={(e) =>
+                      setPricingForm({ ...pricingForm, halfHourAmountInRupees: parseFloat(e.target.value) || 0 })
                     }
                     className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-white font-mono"
                   />
@@ -2264,7 +2291,7 @@ export const AdminDashboard = ({ initialTab = 'overview', onClose }) => {
                   onChange={(e) => setPricingForm({ ...pricingForm, billingType: e.target.value })}
                   className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-white"
                 >
-                  <option value="PER_PLAYER_HOURLY">Per Player Per Hour (e.g. ₹70 x players x hrs)</option>
+                  <option value="PER_PLAYER_HOURLY">Per Player Per Hour (e.g. ₹80 x players x hrs)</option>
                   <option value="PER_DEVICE_HOURLY">Per Device Per Hour (e.g. ₹150 x hrs regardless of players)</option>
                   <option value="FIXED_SESSION">Fixed Session Rate</option>
                 </select>

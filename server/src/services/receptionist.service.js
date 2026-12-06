@@ -10,7 +10,7 @@ import MembershipSubscription from '../models/MembershipSubscription.js';
 import ActivityLog from '../models/ActivityLog.js';
 import GamingSession from '../models/GamingSession.js';
 import { createBookingAtomic } from './booking.service.js';
-import { calculateSessionPrice } from '../utils/pricingCalculator.js';
+import { calculateSessionPrice, computeDurationCostPaise } from '../utils/pricingCalculator.js';
 import { generateReceipt } from '../utils/receiptGenerator.js';
 import { formatISTDate, formatISTTime } from '../utils/timeSlots.js';
 import {
@@ -1067,8 +1067,10 @@ export async function previewSessionExtension({
   const standardPricing = await calculateSessionPrice({
     deviceId: booking.device._id,
     gameId: booking.isVenueSelection ? null : (booking.game?._id || null),
+    pricingCategory: booking.gameClassification || (isExclusiveSession ? 'EXCLUSIVE' : null),
+    gameClassification: booking.gameClassification || (isExclusiveSession ? 'EXCLUSIVE' : null),
     isVenueSelection: booking.isVenueSelection,
-    durationMinutes: parsedDuration * 60,
+    durationMinutes: Math.round(parsedDuration * 60),
     playersCount: booking.numberOfPlayers,
     isCombinedBooking: Boolean(booking.isCombinedBooking),
     deviceIds: targetDeviceIds,
@@ -1080,9 +1082,11 @@ export async function previewSessionExtension({
   });
 
   const rate = standardPricing.pricingRule.ratePerUnitRupees;
+  const ratePaise = standardPricing.pricingRule.ratePerUnitPaise;
+  const halfHourRatePaise = standardPricing.pricingRule.halfHourRatePaise;
+  const halfHourRateRupees = standardPricing.pricingRule.halfHourRateRupees;
   const billingType = standardPricing.pricingRule.billingType;
   const billableUnits = billingType === 'PER_DEVICE_HOURLY' ? 1 : booking.numberOfPlayers;
-  const standardUnitCostRupees = rate * billableUnits;
 
   let freeHoursApplied = 0;
   let paidDurationHours = parsedDuration;
@@ -1101,16 +1105,22 @@ export async function previewSessionExtension({
   if (canUseFreeHours) {
     freeHoursApplied = Math.min(parsedDuration, quota.remainingHours);
     paidDurationHours = Math.max(0, parsedDuration - freeHoursApplied);
-    additionalAmountRupees = Math.round(paidDurationHours * standardUnitCostRupees * 100) / 100;
-    additionalAmountPaise = Math.round(additionalAmountRupees * 100);
-    membershipDiscountRupees = Math.round(freeHoursApplied * standardUnitCostRupees * 100) / 100;
+    additionalAmountPaise = computeDurationCostPaise({
+      hourlyPaise: ratePaise,
+      halfHourPaise: halfHourRatePaise,
+      durationMinutes: Math.round(paidDurationHours * 60),
+      players: billableUnits,
+      billingType,
+    });
+    additionalAmountRupees = additionalAmountPaise / 100;
+    membershipDiscountRupees = Math.max(0, standardPricing.totalAmountPaise - additionalAmountPaise) / 100;
 
     if (freeHoursApplied > 0 && paidDurationHours > 0) {
-      calculationFormula = `${freeHoursApplied}h Free (${quota.planName}) + ${paidDurationHours}h @ ₹${rate}/hr × ${billableUnits} = ₹${additionalAmountRupees}`;
+      calculationFormula = `${freeHoursApplied}h Free (${quota.planName}) + ${paidDurationHours}h = ₹${additionalAmountRupees}`;
     } else if (freeHoursApplied > 0 && paidDurationHours === 0) {
       calculationFormula = `${freeHoursApplied}h Free (${quota.planName}) = ₹0`;
     } else {
-      calculationFormula = `₹${rate}/hr × ${parsedDuration}h × ${billableUnits} = ₹${additionalAmountRupees}`;
+      calculationFormula = `₹${rate}/hr (+₹${halfHourRateRupees}/30m) × ${parsedDuration}h × ${billableUnits} = ₹${additionalAmountRupees}`;
     }
   } else {
     // Option A: Cash / Counter Payment (0 free hours deducted)
@@ -1119,10 +1129,13 @@ export async function previewSessionExtension({
     freeHoursApplied = 0;
     paidDurationHours = parsedDuration;
     membershipDiscountRupees = 0;
+    const hrsLabel = standardPricing.hasHalfHour
+      ? `${standardPricing.completeHours}h @ ₹${rate}/hr + 30m @ ₹${halfHourRateRupees}`
+      : `₹${rate}/hr × ${parsedDuration}h`;
     if (billingType === 'PER_DEVICE_HOURLY') {
-      calculationFormula = `₹${rate}/hr × ${parsedDuration}h = ₹${additionalAmountRupees} (Paid in Full)`;
+      calculationFormula = `${hrsLabel} = ₹${additionalAmountRupees} (Paid in Full)`;
     } else {
-      calculationFormula = `₹${rate}/hr × ${parsedDuration}h × ${billableUnits} player${billableUnits > 1 ? 's' : ''} = ₹${additionalAmountRupees} (Paid in Full)`;
+      calculationFormula = `${hrsLabel} × ${billableUnits} player${billableUnits > 1 ? 's' : ''} = ₹${additionalAmountRupees} (Paid in Full)`;
     }
   }
 
@@ -1268,8 +1281,10 @@ export async function extendSession({
   const standardPricing = await calculateSessionPrice({
     deviceId: booking.device._id,
     gameId: booking.isVenueSelection ? null : (booking.game?._id || null),
+    pricingCategory: booking.gameClassification || (isExclusiveSession ? 'EXCLUSIVE' : null),
+    gameClassification: booking.gameClassification || (isExclusiveSession ? 'EXCLUSIVE' : null),
     isVenueSelection: booking.isVenueSelection,
-    durationMinutes: parsedDuration * 60,
+    durationMinutes: Math.round(parsedDuration * 60),
     playersCount: booking.numberOfPlayers,
     isCombinedBooking: Boolean(booking.isCombinedBooking),
     deviceIds: targetDeviceIds,
@@ -1280,12 +1295,12 @@ export async function extendSession({
     applyMembershipBenefit: false,
   });
 
-  const rate = standardPricing.pricingRule.ratePerUnitRupees;
+  const ratePaise = standardPricing.pricingRule.ratePerUnitPaise;
+  const halfHourRatePaise = standardPricing.pricingRule.halfHourRatePaise;
   const billingType = standardPricing.pricingRule.billingType;
   const isPerPlayer = billingType === 'PER_PLAYER_HOURLY';
   const players = booking.numberOfPlayers || 1;
   const billableUnits = billingType === 'PER_DEVICE_HOURLY' ? 1 : players;
-  const standardUnitCostRupees = rate * billableUnits;
 
   let freeHoursApplied = 0;
   let paidDurationHours = parsedDuration;
@@ -1302,14 +1317,31 @@ export async function extendSession({
     freeHoursApplied = Math.min(parsedDuration, quota.remainingHours);
     if (isPerPlayer && players > 1) {
       // 1 eligible member gets free hours applied to their seat; additional players pay configured per-player rate
-      const memberCostRupees = Math.max(0, parsedDuration - freeHoursApplied) * rate;
-      const otherPlayersCostRupees = (players - 1) * parsedDuration * rate;
-      const paidAmountRupees = Math.round((memberCostRupees + otherPlayersCostRupees) * 100) / 100;
-      additionalAmountPaise = Math.round(paidAmountRupees * 100);
+      const memberPaidMins = Math.round(Math.max(0, parsedDuration - freeHoursApplied) * 60);
+      const memberCostPaise = computeDurationCostPaise({
+        hourlyPaise: ratePaise,
+        halfHourPaise: halfHourRatePaise,
+        durationMinutes: memberPaidMins,
+        players: 1,
+        billingType,
+      });
+      const otherPlayersCostPaise = computeDurationCostPaise({
+        hourlyPaise: ratePaise,
+        halfHourPaise: halfHourRatePaise,
+        durationMinutes: Math.round(parsedDuration * 60),
+        players: players - 1,
+        billingType,
+      });
+      additionalAmountPaise = memberCostPaise + otherPlayersCostPaise;
     } else {
       paidDurationHours = Math.max(0, parsedDuration - freeHoursApplied);
-      const paidAmountRupees = Math.round(paidDurationHours * standardUnitCostRupees * 100) / 100;
-      additionalAmountPaise = Math.round(paidAmountRupees * 100);
+      additionalAmountPaise = computeDurationCostPaise({
+        hourlyPaise: ratePaise,
+        halfHourPaise: halfHourRatePaise,
+        durationMinutes: Math.round(paidDurationHours * 60),
+        players: billableUnits,
+        billingType,
+      });
     }
 
     // Record MembershipUsage for the free hours consumed
@@ -1343,10 +1375,12 @@ export async function extendSession({
   }
 
   const now = new Date();
+  const extensionId = `EXT-${now.toISOString().slice(0, 10).replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`;
+  const extensionNotes = `${notes ? notes + ' | ' : ''}${freeHoursApplied > 0 ? `Used ${freeHoursApplied}h membership free quota` : 'Cash/Counter extension (quota untouched)'}`;
 
-  // Create extension record
+  // Create extension record (field names match Booking.js & GamingSession.js schemas)
   const extensionEntry = {
-    extensionId: `EXT-${now.toISOString().slice(0, 10).replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`,
+    extensionId,
     extendedDurationHours: parsedDuration,
     previousEndTime,
     newEndTime,
@@ -1355,22 +1389,77 @@ export async function extendSession({
     additionalAmountPaise,
     extendedBy: staffUser._id,
     extendedAt: now,
-    notes: `${notes ? notes + ' | ' : ''}${freeHoursApplied > 0 ? `Used ${freeHoursApplied}h membership free quota` : 'Cash/Counter extension (quota untouched)'}`,
+    notes: extensionNotes,
   };
 
-  booking.extensions.push(extensionEntry);
-  booking.duration += parsedDuration;
-  booking.endTime = newEndTime;
-  booking.endAt = newEndAt;
-  booking.totalAmount += additionalAmountPaise;
-  booking.balanceRemaining += additionalAmountPaise;
-  booking.extensionTotalAmountPaise = (booking.extensionTotalAmountPaise || 0) + additionalAmountPaise;
-  booking.sessionStatus = 'EXTENDED';
+  // Validate GamingSession extension entry upfront before mutating Booking/Payment
+  let gamingSession = await GamingSession.findOne({ booking: booking._id });
+  if (gamingSession) {
+    gamingSession.scheduledEndAt = newEndAt;
+    gamingSession.status = 'EXTENDED';
+    gamingSession.extensionHistory.push({
+      extensionId,
+      extendedDurationHours: parsedDuration,
+      previousEndAt,
+      newEndAt,
+      extendedAt: now,
+      extendedBy: staffUser._id,
+      additionalAmountPaise,
+      notes: extensionNotes,
+    });
+    gamingSession.reminderHistory = (gamingSession.reminderHistory || []).filter(
+      (r) => !['15m', '5m', '1m'].includes(r.reminderType)
+    );
+    await gamingSession.validate();
+  }
 
-  // Record extension payment if collected at desk
+  // Atomic optimistic-lock update on Booking so two concurrent extensions cannot both succeed
+  const expectedNewTotal = (booking.totalAmount || 0) + additionalAmountPaise;
+  const expectedNewBalance = (booking.balanceRemaining || 0) + additionalAmountPaise;
+  const payAmount = paymentAmountPaise > 0 ? Math.min(paymentAmountPaise, expectedNewBalance) : 0;
+
   let paymentRecord = null;
-  if (paymentAmountPaise > 0) {
-    const payAmount = Math.min(paymentAmountPaise, booking.balanceRemaining);
+  const updatedBooking = await Booking.findOneAndUpdate(
+    {
+      _id: booking._id,
+      endAt: previousEndAt,
+      sessionStatus: { $in: ['ACTIVE', 'EXTENDED', 'TIME_EXPIRED', 'AWAITING_RECEPTIONIST'] },
+    },
+    {
+      $push: { extensions: extensionEntry },
+      $inc: {
+        duration: parsedDuration,
+        totalAmount: additionalAmountPaise,
+        balanceRemaining: additionalAmountPaise,
+        extensionTotalAmountPaise: additionalAmountPaise,
+      },
+      $set: {
+        endTime: newEndTime,
+        endAt: newEndAt,
+        sessionStatus: 'EXTENDED',
+      },
+    },
+    { new: true }
+  ).populate('customer device devices game');
+
+  if (!updatedBooking) {
+    const err = new Error('Session was already modified or extended concurrently. Please refresh and try again.');
+    err.status = 409;
+    throw err;
+  }
+
+  // Re-attach updatedBooking reference for downstream steps & return value
+  booking.duration = updatedBooking.duration;
+  booking.endTime = updatedBooking.endTime;
+  booking.endAt = updatedBooking.endAt;
+  booking.totalAmount = updatedBooking.totalAmount;
+  booking.balanceRemaining = updatedBooking.balanceRemaining;
+  booking.extensionTotalAmountPaise = updatedBooking.extensionTotalAmountPaise;
+  booking.sessionStatus = updatedBooking.sessionStatus;
+  booking.extensions = updatedBooking.extensions;
+
+  // Record extension payment if collected at desk (after atomic Booking lock succeeded)
+  if (payAmount > 0) {
     const internalPaymentId = `PAY-${now.toISOString().slice(0, 10).replace(/-/g, '')}-${Math.floor(10000 + Math.random() * 90000)}`;
     const receiptNumber = `REC-EXT-${now.toISOString().slice(0, 10).replace(/-/g, '')}-${Math.floor(10000 + Math.random() * 90000)}`;
 
@@ -1388,34 +1477,17 @@ export async function extendSession({
       paymentPurpose: 'BOOKING_BALANCE',
       transactionReference: transactionReference || 'Counter Session Extension',
       paidAt: now,
-      notes: `Extension payment for +${parsedDuration}h on ${booking.device.name}`,
+      notes: `Extension payment for +${parsedDuration}h on ${booking.isCombinedBooking ? 'Both PS5 Stations' : booking.device.name}`,
     });
 
     booking.payments.push(paymentRecord._id);
     booking.amountPaid = (booking.amountPaid || 0) + payAmount;
     booking.balanceRemaining = Math.max(0, booking.totalAmount - booking.amountPaid);
     booking.paymentStatus = booking.balanceRemaining === 0 ? 'PAID' : 'PARTIALLY_PAID';
+    await booking.save();
   }
 
-  await booking.save();
-
-  // Sync with GamingSession for Phase 8 automation
-  let gamingSession = await GamingSession.findOne({ booking: booking._id });
   if (gamingSession) {
-    gamingSession.scheduledEndAt = newEndAt;
-    gamingSession.status = 'EXTENDED';
-    gamingSession.extensionHistory.push({
-      extendedAt: now,
-      extendedDurationMinutes: parsedDuration * 60,
-      extendedBy: staffUser._id,
-      previousScheduledEndAt: previousEndAt,
-      newScheduledEndAt: newEndAt,
-      additionalAmountPaise,
-    });
-    // Reset reminders so that 15m, 5m, 1m warnings can trigger for the newly extended time
-    gamingSession.reminderHistory = (gamingSession.reminderHistory || []).filter(
-      (r) => !['15m', '5m', '1m'].includes(r.reminderType)
-    );
     await gamingSession.save();
   }
 

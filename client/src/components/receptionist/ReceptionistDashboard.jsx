@@ -309,22 +309,45 @@ export const ReceptionistDashboard = ({ onClose, initialTab = 'live', onTabChang
     (p) => p.game || p.pricingCategory === 'EXCLUSIVE' || (p.name && /GTA/i.test(p.name))
   );
   const walkInNormalPs5Rate = normalPs5Plan ? normalPs5Plan.amount / 100 : 80;
+  const walkInNormalPs5HalfHourRate =
+    normalPs5Plan?.halfHourAmount !== null && normalPs5Plan?.halfHourAmount !== undefined
+      ? normalPs5Plan.halfHourAmount / 100
+      : 50;
   const walkInExclusiveRate = exclusiveGtaPlan ? exclusiveGtaPlan.amount / 100 : 150;
+  const walkInExclusiveHalfHourRate =
+    exclusiveGtaPlan?.halfHourAmount !== null && exclusiveGtaPlan?.halfHourAmount !== undefined
+      ? exclusiveGtaPlan.halfHourAmount / 100
+      : 80;
+
+  const computeWalkInDurationCost = (hrs, hourlyRate, halfHourRate, players) => {
+    const mins = Math.max(0, Math.round((Number(hrs) || 0) * 60));
+    const completeHours = Math.floor(mins / 60);
+    const hasHalfHour = (mins % 60) >= 30;
+    const unitTotal = (completeHours * hourlyRate) + (hasHalfHour ? halfHourRate : 0);
+    return unitTotal * Math.max(1, players);
+  };
 
   const calculateWalkInPrice = () => {
     if (!walkInSelectedDevice) return 0;
     const isExclusiveGame =
-      walkInPricingCategory === 'EXCLUSIVE' ||
-      walkInSelectedGame?.isExclusive ||
-      walkInSelectedGame?.name === 'GTA 6';
+      !walkInSelectedDevice.isCombinedBooking &&
+      (walkInPricingCategory === 'EXCLUSIVE' ||
+        walkInSelectedGame?.isExclusive ||
+        walkInSelectedGame?.name === 'GTA 6');
     const isPool = walkInSelectedDevice.deviceType === 'POOL';
 
     let rate = walkInNormalPs5Rate;
+    let halfHourRate = walkInNormalPs5HalfHourRate;
     if (isExclusiveGame) {
       rate = walkInExclusiveRate;
+      halfHourRate = walkInExclusiveHalfHourRate;
     } else if (isPool) {
       const poolPricing = pricingPlans.find((p) => p.deviceType === 'POOL');
       rate = poolPricing ? poolPricing.amount / 100 : 150;
+      halfHourRate =
+        poolPricing?.halfHourAmount !== null && poolPricing?.halfHourAmount !== undefined
+          ? poolPricing.halfHourAmount / 100
+          : Math.round(rate / 2);
     }
 
     const billablePlayers = isPool || isExclusiveGame ? 1 : (walkInPlayersCount || 1);
@@ -336,18 +359,17 @@ export const ReceptionistDashboard = ({ onClose, initialTab = 'live', onTabChang
       !isExclusiveGame
     ) {
       const freeHours = Math.min(walkInDuration, walkInCustomerQuota.remainingHours);
+      const paidHours = Math.max(0, walkInDuration - freeHours);
       if (isPool) {
-        // Pool is per table
-        const paidHours = Math.max(0, walkInDuration - freeHours);
-        return paidHours * rate;
+        return computeWalkInDurationCost(paidHours, rate, halfHourRate, 1);
       }
       // PS5 per-player: 1 eligible member gets free hours applied to their seat; remaining players pay configured per-player rate
-      const memberCost = Math.max(0, walkInDuration - freeHours) * rate;
-      const additionalPlayersCost = Math.max(0, billablePlayers - 1) * walkInDuration * rate;
-      return memberCost + additionalPlayersCost;
+      const memberCost = computeWalkInDurationCost(paidHours, rate, halfHourRate, 1);
+      const additionalPlayersCost = computeWalkInDurationCost(walkInDuration, rate, halfHourRate, Math.max(0, billablePlayers - 1));
+      return memberCost + (billablePlayers > 1 ? additionalPlayersCost : 0);
     }
 
-    return rate * walkInDuration * billablePlayers;
+    return computeWalkInDurationCost(walkInDuration, rate, halfHourRate, billablePlayers);
   };
 
   const walkInTotalPrice = calculateWalkInPrice();
@@ -387,18 +409,27 @@ export const ReceptionistDashboard = ({ onClose, initialTab = 'live', onTabChang
 
     setWalkInSubmitting(true);
     try {
+      const isCombined = Boolean(walkInSelectedDevice?.isCombinedBooking || walkInSelectedDevice?._id === 'BOTH_PS5');
       const isExclusiveGame =
-        walkInPricingCategory === 'EXCLUSIVE' ||
-        walkInSelectedGame?.isExclusive ||
-        walkInSelectedGame?.name === 'GTA 6';
+        !isCombined &&
+        (walkInPricingCategory === 'EXCLUSIVE' ||
+          walkInSelectedGame?.isExclusive ||
+          walkInSelectedGame?.name === 'GTA 6');
       const isPool = walkInSelectedDevice?.deviceType === 'POOL';
       const effectiveCategory = isPool ? 'NONE' : isExclusiveGame ? 'EXCLUSIVE' : 'NON_EXCLUSIVE';
       const bookingType = 'PRIVATE';
       const paymentAmountPaise = Math.round(Number(walkInPaymentAmountRupees || 0) * 100);
+      const effectivePlayers = isPool || isExclusiveGame
+        ? 1
+        : isCombined
+        ? Math.max(2, Math.min(8, walkInPlayersCount || 2))
+        : (walkInPlayersCount || 1);
 
       const res = await receptionistApi.createWalkInBooking({
         customerId: walkInSelectedCustomer._id,
-        deviceId: walkInSelectedDevice._id,
+        deviceId: isCombined ? 'BOTH_PS5' : walkInSelectedDevice._id,
+        isCombinedBooking: isCombined,
+        bookingScope: isCombined ? 'BOTH_PS5' : null,
         gameId: walkInSelectedGame?._id || null,
         pricingCategory: effectiveCategory,
         gameClassification: effectiveCategory,
@@ -406,7 +437,7 @@ export const ReceptionistDashboard = ({ onClose, initialTab = 'live', onTabChang
         bookingType,
         startTime: walkInStartTime,
         duration: walkInDuration,
-        numberOfPlayers: isPool || isExclusiveGame ? 1 : (walkInPlayersCount || 1),
+        numberOfPlayers: effectivePlayers,
         paymentMethod: walkInPaymentMethod,
         paymentAmountPaise,
         transactionReference: 'Walk-in Counter POS',
@@ -1498,7 +1529,7 @@ export const ReceptionistDashboard = ({ onClose, initialTab = 'live', onTabChang
                 <label className="block text-xs font-semibold text-slate-300 mb-2">
                   2. Select Gaming Station <span className="text-rose-400">*</span>
                 </label>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                   {devicesList.map((dev) => {
                     const isSelected = walkInSelectedDevice?._id === dev._id;
                     const isMaint = dev.status === 'MAINTENANCE';
@@ -1512,6 +1543,9 @@ export const ReceptionistDashboard = ({ onClose, initialTab = 'live', onTabChang
                           // Reset game & category if switching devices
                           setWalkInSelectedGame(null);
                           setWalkInPricingCategory('NON_EXCLUSIVE');
+                          if (walkInPlayersCount > (dev.capacity || 4)) {
+                            setWalkInPlayersCount(1);
+                          }
                         }}
                         className={`p-3.5 rounded-xl border text-left transition-all ${
                           isSelected
@@ -1528,7 +1562,7 @@ export const ReceptionistDashboard = ({ onClose, initialTab = 'live', onTabChang
                           <span className="text-[10px] font-semibold text-[#D7FF00]">
                             {(() => {
                               const devPricing = pricingPlans.find((p) => p.deviceType === dev.deviceType && !p.game);
-                              const rate = devPricing ? devPricing.amount / 100 : (dev.deviceType === 'POOL' ? 150 : 70);
+                              const rate = devPricing ? devPricing.amount / 100 : (dev.deviceType === 'POOL' ? 150 : 80);
                               return dev.deviceType === 'POOL' ? `₹${rate}/table/hr` : `₹${rate}/p/hr`;
                             })()}
                           </span>
@@ -1540,6 +1574,53 @@ export const ReceptionistDashboard = ({ onClose, initialTab = 'live', onTabChang
                       </button>
                     );
                   })}
+
+                  {/* Book Both PS5 Combined Option */}
+                  {(() => {
+                    const ps5List = devicesList.filter((d) => d.deviceType === 'PS5');
+                    const bothActive = ps5List.length >= 2 && ps5List.slice(0, 2).every((d) => d.status === 'ACTIVE');
+                    const isBothSelected = Boolean(walkInSelectedDevice?.isCombinedBooking || walkInSelectedDevice?._id === 'BOTH_PS5');
+                    return (
+                      <button
+                        type="button"
+                        disabled={!bothActive}
+                        onClick={() => {
+                          setWalkInSelectedDevice({
+                            _id: 'BOTH_PS5',
+                            name: 'Book Both PS5 (PS1 + PS2)',
+                            deviceType: 'PS5',
+                            deviceCode: 'BOTH-PS5',
+                            capacity: 8,
+                            isCombinedBooking: true,
+                          });
+                          setWalkInSelectedGame(null);
+                          setWalkInPricingCategory('NON_EXCLUSIVE');
+                          setWalkInBookingType('PRIVATE');
+                          if (walkInPlayersCount < 2) setWalkInPlayersCount(2);
+                        }}
+                        className={`p-3.5 rounded-xl border text-left transition-all ${
+                          isBothSelected
+                            ? 'bg-[#851B2B]/25 border-[#D7FF00]/60 shadow-md shadow-[#851B2B]/20'
+                            : !bothActive
+                            ? 'bg-slate-950/40 border-slate-800 opacity-50 cursor-not-allowed'
+                            : 'bg-slate-900 border-slate-800 hover:border-slate-700'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                            PS1 + PS2
+                          </span>
+                          <span className="text-[10px] font-semibold text-[#D7FF00]">
+                            ₹{walkInNormalPs5Rate}/p/hr
+                          </span>
+                        </div>
+                        <h4 className="text-sm font-bold text-white mt-1.5">Book Both PS5</h4>
+                        <p className="text-[11px] text-slate-400 mt-0.5">
+                          {bothActive ? 'Combined • 2–8 Players Total' : 'Requires both PS5 active'}
+                        </p>
+                      </button>
+                    );
+                  })()}
                 </div>
               </div>
 
@@ -1577,37 +1658,48 @@ export const ReceptionistDashboard = ({ onClose, initialTab = 'live', onTabChang
                         </p>
                       </button>
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setWalkInPricingCategory('EXCLUSIVE');
-                          setWalkInBookingType('PRIVATE');
-                          setWalkInPlayersCount(1);
-                          setWalkInUseMembershipFreeHours(false);
-                          const gtaGame = gamesList.find((g) => g.isExclusive || /GTA\s*6/i.test(g.name));
-                          setWalkInSelectedGame(gtaGame || null);
-                        }}
-                        className={`p-3 rounded-xl border text-left transition-all ${
-                          walkInPricingCategory === 'EXCLUSIVE'
-                            ? 'bg-rose-50 dark:bg-rose-500/20 border-rose-500 text-rose-800 dark:text-rose-200 shadow-sm'
-                            : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-bold flex items-center gap-1.5">
-                            <Flame className="w-3.5 h-3.5 text-rose-500" />
-                            GTA 6 (Exclusive)
-                          </span>
-                          <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded bg-rose-100 dark:bg-rose-500/30 text-rose-700 dark:text-rose-200">
-                            ₹{walkInExclusiveRate}/hr
-                          </span>
-                        </div>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                          Strictly 1 player • Reserves full {walkInSelectedDevice.name} console
-                        </p>
-                      </button>
+                      {!walkInSelectedDevice?.isCombinedBooking && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setWalkInPricingCategory('EXCLUSIVE');
+                            setWalkInBookingType('PRIVATE');
+                            setWalkInPlayersCount(1);
+                            setWalkInUseMembershipFreeHours(false);
+                            const gtaGame = gamesList.find((g) => g.isExclusive || /GTA\s*6/i.test(g.name));
+                            setWalkInSelectedGame(gtaGame || null);
+                          }}
+                          className={`p-3 rounded-xl border text-left transition-all ${
+                            walkInPricingCategory === 'EXCLUSIVE'
+                              ? 'bg-rose-50 dark:bg-rose-500/20 border-rose-500 text-rose-800 dark:text-rose-200 shadow-sm'
+                              : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold flex items-center gap-1.5">
+                              <Flame className="w-3.5 h-3.5 text-rose-500" />
+                              GTA 6 (Exclusive)
+                            </span>
+                            <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded bg-rose-100 dark:bg-rose-500/30 text-rose-700 dark:text-rose-200">
+                              ₹{walkInExclusiveRate}/hr
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                            Strictly 1 player • Reserves full {walkInSelectedDevice.name} console
+                          </p>
+                        </button>
+                      )}
                     </div>
                   </div>
+
+                  {walkInSelectedDevice?.isCombinedBooking && (
+                    <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 flex items-center gap-2">
+                      <Sparkles className="w-4 h-4 flex-shrink-0 text-amber-400" />
+                      <span>
+                        <strong>Combined Reservation (Book Both PS5):</strong> Reserves both PS5 Station 1 &amp; PS5 Station 2 atomically for 2–8 players total. Total price is calculated per player (not doubled).
+                      </span>
+                    </div>
+                  )}
 
                   {walkInPricingCategory === 'NON_EXCLUSIVE' && (
                     <div>
@@ -1683,9 +1775,18 @@ export const ReceptionistDashboard = ({ onClose, initialTab = 'live', onTabChang
                     onChange={(e) => setWalkInDuration(Number(e.target.value))}
                     className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-xs text-white focus:outline-none focus:border-[#851B2B]"
                   >
-                    {[1, 2, 3, 4].map((d) => (
-                      <option key={d} value={d}>
-                        {d} Hour{d > 1 ? 's' : ''}
+                    {[
+                      { value: 0.5, label: '30 Minutes' },
+                      { value: 1, label: '1 Hour' },
+                      { value: 1.5, label: '1 Hour 30 Minutes' },
+                      { value: 2, label: '2 Hours' },
+                      { value: 2.5, label: '2 Hours 30 Minutes' },
+                      { value: 3, label: '3 Hours' },
+                      { value: 3.5, label: '3 Hours 30 Minutes' },
+                      { value: 4, label: '4 Hours' },
+                    ].map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
                       </option>
                     ))}
                   </select>
@@ -1694,20 +1795,28 @@ export const ReceptionistDashboard = ({ onClose, initialTab = 'live', onTabChang
                 {/* Players */}
                 <div>
                   <label className="block text-xs font-semibold text-slate-400 mb-1">
-                    Number of Players
+                    {walkInSelectedDevice?.isCombinedBooking ? 'Total Players (2–8)' : 'Number of Players'}
                   </label>
                   <select
-                    value={walkInPricingCategory === 'EXCLUSIVE' ? 1 : walkInPlayersCount}
+                    value={
+                      walkInPricingCategory === 'EXCLUSIVE'
+                        ? 1
+                        : walkInSelectedDevice?.isCombinedBooking
+                        ? Math.max(2, Math.min(8, walkInPlayersCount || 2))
+                        : walkInPlayersCount
+                    }
                     disabled={
                       walkInPricingCategory === 'EXCLUSIVE' ||
                       walkInSelectedGame?.isExclusive ||
                       walkInSelectedGame?.name === 'GTA 6' ||
-                      (walkInSelectedGame && walkInSelectedGame.minPlayers === walkInSelectedGame.maxPlayers)
+                      (!walkInSelectedDevice?.isCombinedBooking && walkInSelectedGame && walkInSelectedGame.minPlayers === walkInSelectedGame.maxPlayers)
                     }
                     onChange={(e) => setWalkInPlayersCount(Number(e.target.value))}
                     className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-xs text-white focus:outline-none focus:border-[#851B2B] disabled:opacity-50 font-mono"
                   >
-                    {(walkInSelectedGame
+                    {(walkInSelectedDevice?.isCombinedBooking
+                      ? [2, 3, 4, 5, 6, 7, 8]
+                      : walkInSelectedGame
                       ? Array.from(
                           { length: Math.max(1, (walkInSelectedGame.maxPlayers || 4) - (walkInSelectedGame.minPlayers || 1) + 1) },
                           (_, i) => (walkInSelectedGame.minPlayers || 1) + i

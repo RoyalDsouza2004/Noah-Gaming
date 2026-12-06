@@ -606,13 +606,18 @@ export async function createBookingAtomic({
 
   // 3. Validate Date & Time
   const durationHours = parseFloat(duration);
-  if (isNaN(durationHours) || durationHours <= 0) {
-    const err = new Error('Invalid booking duration specified');
+  if (isNaN(durationHours) || durationHours < 0.5) {
+    const err = new Error('Minimum booking duration is 30 minutes (0.5 hours).');
     err.status = 400;
     throw err;
   }
   if (durationHours > 4) {
     const err = new Error('Maximum booking duration is 4 hours per reservation.');
+    err.status = 400;
+    throw err;
+  }
+  if (Math.abs(durationHours * 2 - Math.round(durationHours * 2)) > 1e-6) {
+    const err = new Error('Booking duration must be in 30-minute (0.5 hour) increments.');
     err.status = 400;
     throw err;
   }

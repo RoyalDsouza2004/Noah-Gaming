@@ -65,23 +65,48 @@ export const createPricing = async (req, res) => {
       billingType = 'PER_PLAYER_HOURLY',
       amount, // can be passed in rupees (amountInRupees) or paise
       amountInRupees,
+      halfHourAmount,
+      halfHourAmountInRupees,
       currency = 'INR',
-      minimumDuration = 60,
+      minimumDuration = 30,
       maximumDuration = 240,
       status = 'ACTIVE',
     } = req.body;
 
     // Convert to precision-safe paise
     let amountInPaise = 0;
-    if (amountInRupees !== undefined) {
-      amountInPaise = Math.round(parseFloat(amountInRupees) * 100);
-    } else if (amount !== undefined) {
-      amountInPaise = parseInt(amount);
+    if (amountInRupees !== undefined && amountInRupees !== '' && amountInRupees !== null) {
+      const parsed = Number(amountInRupees);
+      if (!Number.isFinite(parsed) || parsed < 0) {
+        return res.status(400).json({ success: false, message: 'Hourly rate must be a valid non-negative amount.' });
+      }
+      amountInPaise = Math.round(parsed * 100);
+    } else if (amount !== undefined && amount !== null) {
+      const parsed = Number(amount);
+      if (!Number.isFinite(parsed) || parsed < 0) {
+        return res.status(400).json({ success: false, message: 'Hourly amount must be a valid non-negative number.' });
+      }
+      amountInPaise = Math.round(parsed);
     } else {
       return res.status(400).json({
         success: false,
         message: 'Amount is required (provide amount in paise or amountInRupees).',
       });
+    }
+
+    let halfHourPaise = null;
+    if (halfHourAmountInRupees !== undefined && halfHourAmountInRupees !== '' && halfHourAmountInRupees !== null) {
+      const parsed = Number(halfHourAmountInRupees);
+      if (!Number.isFinite(parsed) || parsed < 0) {
+        return res.status(400).json({ success: false, message: 'Half-hour rate must be a valid non-negative amount.' });
+      }
+      halfHourPaise = Math.round(parsed * 100);
+    } else if (halfHourAmount !== undefined && halfHourAmount !== '' && halfHourAmount !== null) {
+      const parsed = Number(halfHourAmount);
+      if (!Number.isFinite(parsed) || parsed < 0) {
+        return res.status(400).json({ success: false, message: 'Half-hour amount must be a valid non-negative number.' });
+      }
+      halfHourPaise = Math.round(parsed);
     }
 
     const pricing = new Pricing({
@@ -91,8 +116,9 @@ export const createPricing = async (req, res) => {
       game: game || null,
       billingType,
       amount: amountInPaise,
+      halfHourAmount: halfHourPaise,
       currency,
-      minimumDuration: parseInt(minimumDuration) || 60,
+      minimumDuration: parseInt(minimumDuration) || 30,
       maximumDuration: parseInt(maximumDuration) || 240,
       status,
     });
@@ -133,6 +159,8 @@ export const updatePricing = async (req, res) => {
       billingType,
       amount,
       amountInRupees,
+      halfHourAmount,
+      halfHourAmountInRupees,
       currency,
       minimumDuration,
       maximumDuration,
@@ -153,10 +181,40 @@ export const updatePricing = async (req, res) => {
     if (game !== undefined) pricing.game = game || null;
     if (billingType) pricing.billingType = billingType;
 
-    if (amountInRupees !== undefined) {
-      pricing.amount = Math.round(parseFloat(amountInRupees) * 100);
-    } else if (amount !== undefined) {
-      pricing.amount = parseInt(amount);
+    if (amountInRupees !== undefined && amountInRupees !== '' && amountInRupees !== null) {
+      const parsed = Number(amountInRupees);
+      if (!Number.isFinite(parsed) || parsed < 0) {
+        return res.status(400).json({ success: false, message: 'Hourly rate must be a valid non-negative amount.' });
+      }
+      pricing.amount = Math.round(parsed * 100);
+    } else if (amount !== undefined && amount !== null) {
+      const parsed = Number(amount);
+      if (!Number.isFinite(parsed) || parsed < 0) {
+        return res.status(400).json({ success: false, message: 'Hourly amount must be a valid non-negative number.' });
+      }
+      pricing.amount = Math.round(parsed);
+    }
+
+    if (halfHourAmountInRupees !== undefined) {
+      if (halfHourAmountInRupees === '' || halfHourAmountInRupees === null) {
+        pricing.halfHourAmount = null;
+      } else {
+        const parsed = Number(halfHourAmountInRupees);
+        if (!Number.isFinite(parsed) || parsed < 0) {
+          return res.status(400).json({ success: false, message: 'Half-hour rate must be a valid non-negative amount.' });
+        }
+        pricing.halfHourAmount = Math.round(parsed * 100);
+      }
+    } else if (halfHourAmount !== undefined) {
+      if (halfHourAmount === '' || halfHourAmount === null) {
+        pricing.halfHourAmount = null;
+      } else {
+        const parsed = Number(halfHourAmount);
+        if (!Number.isFinite(parsed) || parsed < 0) {
+          return res.status(400).json({ success: false, message: 'Half-hour amount must be a valid non-negative number.' });
+        }
+        pricing.halfHourAmount = Math.round(parsed);
+      }
     }
 
     if (currency) pricing.currency = currency;

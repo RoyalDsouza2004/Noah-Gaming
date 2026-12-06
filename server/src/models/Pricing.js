@@ -34,7 +34,13 @@ const pricingSchema = new mongoose.Schema(
       type: Number,
       required: [true, 'Amount in paise is required'],
       min: [0, 'Amount cannot be negative'],
-      // Stored in paise: ₹70 = 7000 paise, ₹150 = 15000 paise
+      // Stored in paise: ₹80 = 8000 paise, ₹150 = 15000 paise
+    },
+    halfHourAmount: {
+      type: Number,
+      min: [0, 'Half-hour amount cannot be negative'],
+      default: null,
+      // Additional 30-minute charge in paise (e.g. ₹50 = 5000 paise for Normal PS5, ₹80 = 8000 paise for GTA 6 Exclusive)
     },
     currency: {
       type: String,
@@ -43,7 +49,7 @@ const pricingSchema = new mongoose.Schema(
     },
     minimumDuration: {
       type: Number,
-      default: 60, // in minutes
+      default: 30, // in minutes
     },
     maximumDuration: {
       type: Number,
@@ -66,6 +72,12 @@ const pricingSchema = new mongoose.Schema(
 // Virtual for rupee representation
 pricingSchema.virtual('amountInRupees').get(function () {
   return this.amount ? this.amount / 100 : 0;
+});
+
+pricingSchema.virtual('halfHourAmountInRupees').get(function () {
+  return this.halfHourAmount !== null && this.halfHourAmount !== undefined
+    ? this.halfHourAmount / 100
+    : null;
 });
 
 const Pricing = mongoose.model('Pricing', pricingSchema);

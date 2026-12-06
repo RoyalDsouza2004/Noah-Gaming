@@ -93,9 +93,9 @@ export const HomePage = ({
     };
   }, []);
 
-  // Centralized dynamic rates from backend pricing rules (Fallbacks: PS5 Non-Exclusive ₹70, Exclusive ₹150, Pool ₹150)
+  // Centralized dynamic rates from backend pricing rules (Fallbacks: PS5 Non-Exclusive ₹80, Exclusive ₹150, Pool ₹150)
   const ps5Pricing = pricingRules.find((p) => p.deviceType === 'PS5' && !p.game);
-  const ps5RateRupees = ps5Pricing ? Math.round(ps5Pricing.amount / 100) : 70;
+  const ps5RateRupees = ps5Pricing ? Math.round(ps5Pricing.amount / 100) : 80;
 
   const exclusivePricing = pricingRules.find(
     (p) =>

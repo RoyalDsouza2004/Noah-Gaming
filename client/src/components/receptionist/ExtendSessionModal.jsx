@@ -34,7 +34,7 @@ export const ExtendSessionModal = ({ session, onClose, onSuccess }) => {
   // Fallback calculations in case preview is pending
   const isExclusive = session.isGTA6 || session.game?.isExclusive || session.isExclusiveGame;
   const isPool = session.device?.deviceType === 'POOL';
-  const defaultRate = isExclusive ? 150 : isPool ? 150 : 70;
+  const defaultRate = isExclusive ? 150 : isPool ? 150 : 80;
   const playersCount = isPool ? 1 : session.numberOfPlayers || 1;
   const fallbackAdditionalRupees = defaultRate * extendedHours * playersCount;
 
@@ -83,6 +83,7 @@ export const ExtendSessionModal = ({ session, onClose, onSuccess }) => {
 
   const handleExtend = async (e) => {
     e.preventDefault();
+    if (submitting) return;
     if (preview && !preview.canExtend) {
       toast.error(preview.warning || 'Cannot extend session at this time.');
       return;
@@ -297,19 +298,24 @@ export const ExtendSessionModal = ({ session, onClose, onSuccess }) => {
             <label className="block text-xs font-semibold text-slate-300 mb-2">
               Select Additional Duration
             </label>
-            <div className="grid grid-cols-4 gap-2">
-              {[0.5, 1, 1.5, 2].map((hrs) => (
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {[
+                { value: 0.5, label: '+30 Minutes' },
+                { value: 1, label: '+1 Hour' },
+                { value: 1.5, label: '+1 Hr 30 Min' },
+                { value: 2, label: '+2 Hours' },
+              ].map((opt) => (
                 <button
                   type="button"
-                  key={hrs}
-                  onClick={() => setExtendedHours(hrs)}
+                  key={opt.value}
+                  onClick={() => setExtendedHours(opt.value)}
                   className={`py-2 px-3 rounded-xl text-xs font-bold transition-all border ${
-                    extendedHours === hrs
+                    extendedHours === opt.value
                       ? 'bg-[#851B2B] text-[#FFF4E8] border-[#851B2B] shadow-md shadow-[#851B2B]/30'
                       : 'bg-[#171014] text-slate-300 border-[#49202C] hover:border-slate-700'
                   }`}
                 >
-                  +{hrs} {hrs === 1 ? 'Hour' : 'Hours'}
+                  {opt.label}
                 </button>
               ))}
             </div>
