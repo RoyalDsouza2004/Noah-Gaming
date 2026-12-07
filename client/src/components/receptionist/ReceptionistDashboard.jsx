@@ -185,7 +185,21 @@ export const ReceptionistDashboard = ({ onClose, initialTab = 'live', onTabChang
     refreshAllData();
     // Auto-refresh stats every 30 seconds
     const interval = setInterval(refreshAllData, 30000);
-    return () => clearInterval(interval);
+    const onScheduleOrSessionSync = () => refreshAllData();
+    window.addEventListener('schedule_updated', onScheduleOrSessionSync);
+    window.addEventListener('session_updated', onScheduleOrSessionSync);
+    const onStorage = (e) => {
+      if (e.key === 'noah_schedule_sync' || e.key === 'noah_session_sync') {
+        refreshAllData();
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('schedule_updated', onScheduleOrSessionSync);
+      window.removeEventListener('session_updated', onScheduleOrSessionSync);
+      window.removeEventListener('storage', onStorage);
+    };
   }, []);
 
   // Helper: Format countdown timer

@@ -54,7 +54,14 @@ export const EquipmentTimeline = ({
   useEffect(() => {
     fetchTimeline();
     const timer = setInterval(fetchTimeline, 30000);
-    return () => clearInterval(timer);
+    const onFocusOrSync = () => fetchTimeline();
+    window.addEventListener('focus', onFocusOrSync);
+    window.addEventListener('schedule_updated', onFocusOrSync);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', onFocusOrSync);
+      window.removeEventListener('schedule_updated', onFocusOrSync);
+    };
   }, [fetchTimeline, refreshSignal]);
 
   const todayIST = getTodayIST();
@@ -66,17 +73,21 @@ export const EquipmentTimeline = ({
     selectedDate === todayIST && openMs > 0 && closeMs > openMs && nowMs >= openMs && nowMs <= closeMs;
   const nowPercent = showNowLine ? ((nowMs - openMs) / totalSpanMs) * 100 : 0;
 
-  // Generate hourly tick labels from openTime to closeTime
+  // Generate hourly tick labels strictly within [openTime, closeTime] (never 24:00 or < openMs)
   const hourTicks = [];
-  if (timeline?.openTime && timeline?.closeTime) {
-    const [oh] = timeline.openTime.split(':').map(Number);
-    const [ch, cm] = timeline.closeTime.split(':').map(Number);
-    const endHour = cm > 0 ? ch + 1 : ch;
-    for (let h = oh; h <= endHour; h++) {
+  if (timeline?.openTime && timeline?.closeTime && totalSpanMs > 1) {
+    const [oh, om] = timeline.openTime.split(':').map(Number);
+    const [ch] = timeline.closeTime.split(':').map(Number);
+    const firstHour = om > 0 ? oh + 1 : oh;
+    const lastHour = Math.min(23, ch);
+    for (let h = firstHour; h <= lastHour; h++) {
       const hh = `${String(h).padStart(2, '0')}:00`;
       const tickMs = new Date(`${selectedDate}T${hh}:00+05:30`).getTime();
-      const pct = Math.min(100, Math.max(0, ((tickMs - openMs) / totalSpanMs) * 100));
-      hourTicks.push({ hh, label: format12HourTime(hh), pct });
+      if (isNaN(tickMs) || tickMs < openMs || tickMs > closeMs) continue;
+      const pct = ((tickMs - openMs) / totalSpanMs) * 100;
+      const hr12 = h % 12 === 0 ? 12 : h % 12;
+      const ampm = h < 12 ? 'AM' : 'PM';
+      hourTicks.push({ hh, label: `${hr12} ${ampm}`, pct });
     }
   }
 
@@ -100,7 +111,12 @@ export const EquipmentTimeline = ({
             <Calendar className="w-4 h-4 text-[#D7FF00]" /> Equipment Availability Timeline
           </h3>
           <p className="text-xs text-[#C7A5A8] mt-0.5">
-            Live &amp; upcoming bookings • Next available start rounds up to the next 30-min boundary
+            {timeline && !timeline.isClosed && timeline.openTime && timeline.closeTime ? (
+              <>
+                Hours: <span className="font-mono text-[#FFF4E8]">{format12HourTime(timeline.openTime)} – {format12HourTime(timeline.closeTime)}</span> •{' '}
+              </>
+            ) : null}
+            Next available start rounds up to the next 30-min boundary
           </p>
         </div>
 
@@ -190,18 +206,20 @@ export const EquipmentTimeline = ({
         </div>
       ) : (
         <div className="overflow-x-auto pb-2">
-          <div className="min-w-[760px] space-y-2">
+          <div className="min-w-[980px] space-y-2">
             {/* Time Axis Header */}
             <div className="flex items-center">
-              <div className="w-48 shrink-0 pr-3 text-[10px] font-mono uppercase tracking-wider text-[#C7A5A8]">
+              <div className="sticky left-0 z-30 bg-[#260D17] w-40 sm:w-48 shrink-0 pr-3 border-r border-[#49202C]/60 text-[10px] font-mono uppercase tracking-wider text-[#C7A5A8]">
                 Equipment &amp; Next Free
               </div>
-              <div className="relative flex-1 h-6 border-b border-[#49202C]">
+              <div className="relative flex-1 h-6 ml-3 border-b border-[#49202C]">
                 {hourTicks.map((t) => (
                   <span
                     key={t.hh}
                     style={{ left: `${t.pct}%` }}
-                    className="absolute -translate-x-1/2 text-[10px] font-mono text-[#C7A5A8]/80 whitespace-nowrap"
+                    className={`absolute text-[10px] font-mono text-[#C7A5A8]/85 whitespace-nowrap ${
+                      t.pct < 3 ? 'translate-x-0' : t.pct > 97 ? '-translate-x-full' : '-translate-x-1/2'
+                    }`}
                   >
                     {t.label}
                   </span>
@@ -222,9 +240,9 @@ export const EquipmentTimeline = ({
 
               return (
                 <div key={row.key} className="flex items-stretch gap-0">
-                  {/* Left Station Info */}
-                  <div className="w-48 shrink-0 pr-3 py-2 flex flex-col justify-center">
-                    <div className="flex items-center justify-between gap-1.5">
+                  {/* Left Station Info (sticky on mobile horizontal scroll) */}
+                  <div className="sticky left-0 z-30 bg-[#260D17] w-40 sm:w-48 shrink-0 pr-3 py-2 border-r border-[#49202C]/60 flex flex-col justify-center">
+                    <div className="flex items-center justify-between gap-1">
                       <span className="text-xs font-bold text-[#FFF4E8] truncate flex items-center gap-1">
                         {row.isCombinedBooking ? (
                           <Users className="w-3.5 h-3.5 text-[#D7FF00] shrink-0" />
@@ -233,7 +251,7 @@ export const EquipmentTimeline = ({
                         )}
                         {row.label}
                       </span>
-                      <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold border ${statusBadge}`}>
+                      <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold border shrink-0 ${statusBadge}`}>
                         {row.currentStatus}
                       </span>
                     </div>
@@ -268,7 +286,7 @@ export const EquipmentTimeline = ({
                         ? `Click to start Walk-in on ${row.label} at ${format12HourTime(row.nextAvailableTime)}`
                         : undefined
                     }
-                    className={`relative flex-1 h-14 rounded-xl border overflow-hidden ${
+                    className={`relative flex-1 ml-3 h-14 rounded-xl border overflow-hidden ${
                       row.status === 'MAINTENANCE'
                         ? 'bg-amber-950/20 border-amber-500/30 cursor-not-allowed'
                         : 'bg-emerald-950/20 border-[#49202C] hover:border-emerald-500/40 cursor-pointer'

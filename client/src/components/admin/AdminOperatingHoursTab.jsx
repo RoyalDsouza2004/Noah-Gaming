@@ -241,6 +241,10 @@ export const AdminOperatingHoursTab = () => {
           setWeeklySchedule((prev) => ({ ...prev, ...formatted }));
         }
         await loadData();
+        try {
+          localStorage.setItem('noah_schedule_sync', Date.now().toString());
+          window.dispatchEvent(new Event('schedule_updated'));
+        } catch {}
       }
     } catch (err) {
       showToast.error(err.message || 'Failed to update weekly hours.');
