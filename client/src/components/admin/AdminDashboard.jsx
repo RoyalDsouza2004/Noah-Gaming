@@ -666,10 +666,10 @@ export const AdminDashboard = ({ initialTab = 'overview', onClose }) => {
           <button
             onClick={() => setExportModalOpen(true)}
             className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-gradient-to-r from-[#851B2B] to-[#a32235] hover:from-[#9c2033] hover:to-[#b8273c] text-xs font-bold text-[#FFF4E8] border border-[#F5B942]/30 shadow-md shadow-[#851B2B]/20 transition-all"
-            title="Export Business Intelligence & Accounting Reports (.xlsx, .pdf, .csv)"
+            title="Export Consolidated Booking Report (PDF or Excel)"
           >
             <Download className="w-3.5 h-3.5 text-[#D7FF00]" />
-            Export Reports
+            Export Report
           </button>
 
           <button

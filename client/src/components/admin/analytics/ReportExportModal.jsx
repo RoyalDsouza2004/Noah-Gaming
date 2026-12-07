@@ -1,83 +1,142 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { reportsApi } from '../../../api/reports.js';
 import { showToast } from '../../../utils/toast.js';
 import {
-  FileText,
   Download,
-  Calendar,
   X,
   FileSpreadsheet,
   Printer,
-  CheckCircle2,
-  AlertCircle,
   Loader2,
-  Sparkles,
+  RotateCcw,
+  Calendar,
 } from 'lucide-react';
 
-const REPORT_CATALOG = [
-  { id: 'master', name: '⭐ Master Business Report (Multi-Sheet)', desc: 'Comprehensive multi-sheet workbook covering all business, operational & financial domains' },
-  { id: 'revenue', name: '1. Daily / Period Revenue Report', desc: 'Gross collections, refunds, and net collections over time' },
-  { id: 'bookings', name: '2. Gaming Session & Bookings Report', desc: 'Detailed log of all online and counter walk-in sessions' },
-  { id: 'devices', name: '3. Device Utilization & Capacity Report', desc: 'Operating hours, booked hours, and maintenance downtime' },
-  { id: 'games', name: '4. Game Performance & Popularity Report', desc: 'Titles played, exclusive games, and GTA 6 hardware attribution' },
-  { id: 'customers', name: '5. Customer Spending & Retention Report', desc: 'Active customers, lifetime spend, and membership tier' },
-  { id: 'memberships', name: '6. Monthly Pass & Membership Report', desc: 'Subscriptions, renewals, upgrades, and pass revenue' },
-  { id: 'payments', name: '7. Financial Transactions & Audit Report', desc: 'Paid, pending, refunded payments with receipts and methods' },
-  { id: 'receptionists', name: '8. Staff & Receptionist Activity Report', desc: 'Walk-ins handled, check-ins, and counter cash collected' },
-  { id: 'maintenance', name: '9. Hardware Maintenance & Downtime Report', desc: 'Incident logs, downtime hours, and maintenance history' },
-];
+function getTodayIST() {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+}
+
+function addDaysIST(yyyyMmDd, delta) {
+  const [y, m, d] = yyyyMmDd.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d + delta)).toISOString().slice(0, 10);
+}
+
+function formatDDMMYYYY(yyyyMmDd) {
+  if (!yyyyMmDd || !/^\d{4}-\d{2}-\d{2}$/.test(yyyyMmDd)) return yyyyMmDd || '--';
+  const [y, m, d] = yyyyMmDd.split('-');
+  return `${d}/${m}/${y}`;
+}
 
 export const ReportExportModal = ({
   isOpen,
   onClose,
-  initialRange = '30d',
   initialStart = '',
   initialEnd = '',
 }) => {
-  const [selectedReport, setSelectedReport] = useState('master');
-  const [selectedFormat, setSelectedFormat] = useState('xlsx'); // xlsx, csv, pdf
-  const [dateRange, setDateRange] = useState(initialRange || '30d');
-  const [customStart, setCustomStart] = useState(initialStart || '');
-  const [customEnd, setCustomEnd] = useState(initialEnd || '');
-  const [exporting, setExporting] = useState(false);
+  const todayIST = getTodayIST();
+  const defaultStart = initialStart || addDaysIST(todayIST, -6);
+  const defaultEnd = initialEnd || todayIST;
+
+  const [startDate, setStartDate] = useState(defaultStart);
+  const [endDate, setEndDate] = useState(defaultEnd);
+  const [equipment, setEquipment] = useState('ALL');
+  const [bookingType, setBookingType] = useState('ALL');
+  const [paymentStatus, setPaymentStatus] = useState('ALL');
+  const [bookingSource, setBookingSource] = useState('ALL');
+
+  const [preview, setPreview] = useState(null);
+  const [loadingPreview, setLoadingPreview] = useState(false);
+  const [previewError, setPreviewError] = useState('');
+  const [exportingFormat, setExportingFormat] = useState(''); // 'pdf' | 'xlsx' | ''
 
   useEffect(() => {
     if (isOpen) {
-      if (initialRange) setDateRange(initialRange);
-      if (initialStart) setCustomStart(initialStart);
-      if (initialEnd) setCustomEnd(initialEnd);
+      if (initialStart) setStartDate(initialStart);
+      if (initialEnd) setEndDate(initialEnd);
     }
-  }, [isOpen, initialRange, initialStart, initialEnd]);
+  }, [isOpen, initialStart, initialEnd]);
+
+  const selectedDays = (() => {
+    if (!startDate || !endDate || startDate > endDate) return 0;
+    const s = Date.parse(`${startDate}T00:00:00Z`);
+    const e = Date.parse(`${endDate}T00:00:00Z`);
+    return Math.max(1, Math.round((e - s) / 86400000) + 1);
+  })();
+
+  const fetchPreview = useCallback(async () => {
+    if (!isOpen || !startDate || !endDate || startDate > endDate) return;
+    setLoadingPreview(true);
+    setPreviewError('');
+    try {
+      const res = await reportsApi.getConsolidatedPreview({
+        startDate,
+        endDate,
+        equipment,
+        bookingType,
+        paymentStatus,
+        bookingSource,
+      });
+      if (res?.success && res.data) {
+        setPreview(res.data);
+      } else {
+        throw new Error(res?.message || 'Failed to load report preview');
+      }
+    } catch (err) {
+      setPreviewError(err.message || 'Failed to load preview');
+      setPreview(null);
+    } finally {
+      setLoadingPreview(false);
+    }
+  }, [isOpen, startDate, endDate, equipment, bookingType, paymentStatus, bookingSource]);
+
+  useEffect(() => {
+    fetchPreview();
+  }, [fetchPreview]);
 
   if (!isOpen) return null;
 
-  const handleExport = async () => {
-    setExporting(true);
-    try {
-      const params = { range: dateRange };
-      if (dateRange === 'custom') {
-        if (!customStart || !customEnd) {
-          showToast.error('Please specify both start and end date for custom range.');
-          setExporting(false);
-          return;
-        }
-        params.startDate = customStart;
-        params.endDate = customEnd;
-      }
+  const handleResetFilters = () => {
+    setStartDate(addDaysIST(todayIST, -6));
+    setEndDate(todayIST);
+    setEquipment('ALL');
+    setBookingType('ALL');
+    setPaymentStatus('ALL');
+    setBookingSource('ALL');
+  };
 
-      const res = await reportsApi.downloadReport(selectedReport, selectedFormat, params);
-      showToast.success(`Report downloaded successfully: ${res.fileName}`);
+  const handleDownload = async (format) => {
+    if (!startDate || !endDate) {
+      showToast.error('Please select both Start Date and End Date.');
+      return;
+    }
+    if (startDate > endDate) {
+      showToast.error('Start Date cannot be after End Date.');
+      return;
+    }
+
+    setExportingFormat(format);
+    try {
+      const res = await reportsApi.downloadConsolidatedReport(format, {
+        startDate,
+        endDate,
+        equipment,
+        bookingType,
+        paymentStatus,
+        bookingSource,
+      });
+      showToast.success(`Downloaded ${res.fileName}`);
       onClose();
     } catch (err) {
-      showToast.error(err.message || 'Report export failed.');
+      showToast.error(err.message || 'Failed to download report.');
     } finally {
-      setExporting(false);
+      setExportingFormat('');
     }
   };
 
+  const ov = preview?.overallSummary;
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-fadeIn">
-      <div className="relative w-full max-w-2xl rounded-2xl bg-[#260D17] border border-[#49202C] shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+      <div className="relative w-full max-w-2xl rounded-2xl bg-[#260D17] border border-[#49202C] shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
         {/* Header */}
         <div className="flex items-center justify-between p-5 border-b border-[#49202C] bg-[#171014]">
           <div className="flex items-center gap-3">
@@ -86,14 +145,15 @@ export const ReportExportModal = ({
             </div>
             <div>
               <h3 className="text-base font-bold text-[#FFF4E8] font-heading">
-                Export Business Intelligence Reports
+                Export Consolidated Booking Report
               </h3>
               <p className="text-xs text-[#C7A5A8]">
-                Generate real database exports in formatted Excel (.xlsx), PDF, or CSV
+                Filter bookings across any IST date range, grouped by date in PDF or Excel
               </p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
             className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
           >
@@ -101,157 +161,201 @@ export const ReportExportModal = ({
           </button>
         </div>
 
-        {/* Modal Body */}
-        <div className="p-6 space-y-6 overflow-y-auto">
-          {/* 1. Report Selector */}
-          <div>
-            <label className="block text-xs uppercase font-bold text-[#FFF4E8] tracking-wider mb-2 font-heading">
-              Select Report Dataset
-            </label>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-52 overflow-y-auto pr-1">
-              {REPORT_CATALOG.map((rep) => {
-                const isSelected = selectedReport === rep.id;
-                return (
-                  <button
-                    key={rep.id}
-                    type="button"
-                    onClick={() => setSelectedReport(rep.id)}
-                    className={`p-3 rounded-xl border text-left transition-all ${
-                      isSelected
-                        ? 'bg-[#851B2B]/25 border-[#D7FF00] text-white shadow-md ring-1 ring-[#D7FF00]/40'
-                        : 'bg-[#171014] border-[#49202C] text-slate-300 hover:border-slate-600 hover:text-white'
-                    }`}
-                  >
-                    <div className="text-xs font-bold font-heading flex items-center justify-between">
-                      <span className="truncate">{rep.name}</span>
-                      {isSelected && <CheckCircle2 className="w-3.5 h-3.5 text-[#D7FF00] shrink-0 ml-1" />}
-                    </div>
-                    <div className="text-[11px] text-[#C7A5A8] mt-1 line-clamp-1">{rep.desc}</div>
-                  </button>
-                );
-              })}
+        {/* Body */}
+        <div className="p-5 sm:p-6 space-y-5 overflow-y-auto text-xs">
+          {/* Date Selection */}
+          <div className="p-4 rounded-xl bg-[#171014] border border-[#49202C] space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="font-bold uppercase tracking-wider text-[#FFF4E8] flex items-center gap-1.5 font-heading">
+                <Calendar className="w-3.5 h-3.5 text-[#D7FF00]" /> Date Range (IST)
+              </span>
+              <span className="px-2.5 py-0.5 rounded-full bg-[#851B2B]/30 border border-[#851B2B]/50 text-[#D7FF00] font-mono font-bold">
+                Selected Period: {selectedDays > 0 ? `${selectedDays} Day${selectedDays > 1 ? 's' : ''}` : 'Invalid Range'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] text-[#C7A5A8] mb-1">Start Date</label>
+                <input
+                  type="date"
+                  value={startDate}
+                  onChange={(e) => setStartDate(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white font-mono focus:outline-none focus:border-[#851B2B]"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-[#C7A5A8] mb-1">End Date</label>
+                <input
+                  type="date"
+                  value={endDate}
+                  onChange={(e) => setEndDate(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white font-mono focus:outline-none focus:border-[#851B2B]"
+                />
+              </div>
             </div>
           </div>
 
-          {/* 2. Format Selector */}
-          <div>
-            <label className="block text-xs uppercase font-bold text-[#FFF4E8] tracking-wider mb-2 font-heading">
-              Export File Format
-            </label>
-            <div className="grid grid-cols-3 gap-3">
-              {[
-                { id: 'xlsx', label: 'Microsoft Excel', ext: '.xlsx', icon: FileSpreadsheet, desc: 'ExcelJS Styled (.xlsx)' },
-                { id: 'pdf', label: 'Executive PDF', ext: '.pdf', icon: Printer, desc: 'PDFKit Vector Layout' },
-                { id: 'csv', label: 'CSV Spreadsheet', ext: '.csv', icon: FileSpreadsheet, desc: 'RFC-4180 UTF-8 BOM' },
-              ].map((fmt) => {
-                const Icon = fmt.icon;
-                const isSelected = selectedFormat === fmt.id;
-                return (
-                  <button
-                    key={fmt.id}
-                    type="button"
-                    onClick={() => setSelectedFormat(fmt.id)}
-                    className={`p-3.5 rounded-xl border text-center transition-all flex flex-col items-center justify-center gap-1.5 ${
-                      isSelected
-                        ? 'bg-[#851B2B]/25 border-[#D7FF00] text-[#FFF4E8] ring-1 ring-[#D7FF00]'
-                        : 'bg-[#171014] border-[#49202C] text-slate-300 hover:border-slate-600'
-                    }`}
-                  >
-                    <Icon className="w-5 h-5 text-[#D7FF00]" />
-                    <span className="text-xs font-bold font-heading">{fmt.label}</span>
-                    <span className="text-[10px] text-[#C7A5A8]">{fmt.desc}</span>
-                  </button>
-                );
-              })}
+          {/* Filters */}
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="font-bold uppercase tracking-wider text-[#FFF4E8] font-heading">
+                Filters
+              </span>
+              <button
+                type="button"
+                onClick={handleResetFilters}
+                className="flex items-center gap-1 text-[11px] text-[#C7A5A8] hover:text-[#D7FF00] transition-colors"
+              >
+                <RotateCcw className="w-3 h-3" /> Reset Filters
+              </button>
             </div>
-          </div>
 
-          {/* 3. Date Range Filter */}
-          <div>
-            <label className="block text-xs uppercase font-bold text-[#FFF4E8] tracking-wider mb-2 font-heading">
-              Filter Time Period (Indian Standard Time)
-            </label>
-            <div className="flex flex-wrap gap-2 mb-3">
-              {[
-                { id: 'today', label: 'Today' },
-                { id: 'yesterday', label: 'Yesterday' },
-                { id: '7d', label: 'Last 7 Days' },
-                { id: '30d', label: 'Last 30 Days' },
-                { id: 'this_month', label: 'This Month' },
-                { id: 'last_month', label: 'Last Month' },
-                { id: 'this_year', label: 'This Year' },
-                { id: 'all', label: 'All Time' },
-                { id: 'custom', label: 'Custom Range' },
-              ].map((r) => (
-                <button
-                  key={r.id}
-                  type="button"
-                  onClick={() => setDateRange(r.id)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-                    dateRange === r.id
-                      ? 'bg-[#D7FF00] text-[#171014] font-bold shadow-md'
-                      : 'bg-[#171014] border border-[#49202C] text-slate-300 hover:bg-slate-800 hover:text-white'
-                  }`}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] text-[#C7A5A8] mb-1">Equipment</label>
+                <select
+                  value={equipment}
+                  onChange={(e) => setEquipment(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg bg-[#171014] border border-[#49202C] text-white focus:outline-none focus:border-[#851B2B]"
                 >
-                  {r.label}
-                </button>
-              ))}
+                  <option value="ALL">All Equipment</option>
+                  <option value="PS5_1">PS5 Station 1</option>
+                  <option value="PS5_2">PS5 Station 2</option>
+                  <option value="BOTH_PS5">Book Both PS5</option>
+                  <option value="POOL">Pool Table</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] text-[#C7A5A8] mb-1">Booking Type</label>
+                <select
+                  value={bookingType}
+                  onChange={(e) => setBookingType(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg bg-[#171014] border border-[#49202C] text-white focus:outline-none focus:border-[#851B2B]"
+                >
+                  <option value="ALL">All Types</option>
+                  <option value="NORMAL">Normal Game</option>
+                  <option value="GTA6_EXCLUSIVE">GTA 6 Exclusive</option>
+                  <option value="POOL">Pool Table</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] text-[#C7A5A8] mb-1">Payment Status</label>
+                <select
+                  value={paymentStatus}
+                  onChange={(e) => setPaymentStatus(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg bg-[#171014] border border-[#49202C] text-white focus:outline-none focus:border-[#851B2B]"
+                >
+                  <option value="ALL">All Statuses</option>
+                  <option value="PAID">Paid</option>
+                  <option value="PENDING">Pending</option>
+                  <option value="PARTIALLY_PAID">Partially Paid</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] text-[#C7A5A8] mb-1">Booking Source</label>
+                <select
+                  value={bookingSource}
+                  onChange={(e) => setBookingSource(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg bg-[#171014] border border-[#49202C] text-white focus:outline-none focus:border-[#851B2B]"
+                >
+                  <option value="ALL">All Sources</option>
+                  <option value="WEBSITE">Customer Website</option>
+                  <option value="WALKIN">Walk-in / Front Desk</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          {/* Live Database Preview */}
+          <div className="p-4 rounded-xl bg-slate-900/70 border border-slate-800 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="font-bold uppercase tracking-wider text-[#FFF4E8] text-[11px]">
+                Report Preview ({formatDDMMYYYY(startDate)} to {formatDDMMYYYY(endDate)})
+              </span>
+              {loadingPreview && <Loader2 className="w-3.5 h-3.5 animate-spin text-[#D7FF00]" />}
             </div>
 
-            {dateRange === 'custom' && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-xl bg-slate-900/60 border border-slate-800">
-                <div>
-                  <span className="text-[11px] text-slate-400 block mb-1">Start Date</span>
-                  <input
-                    type="date"
-                    value={customStart}
-                    onChange={(e) => setCustomStart(e.target.value)}
-                    className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-xs text-white"
-                  />
+            {previewError ? (
+              <p className="text-rose-300 text-xs">{previewError}</p>
+            ) : (
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 font-mono">
+                <div className="p-2.5 rounded-lg bg-[#171014] border border-[#49202C]/60">
+                  <span className="text-[10px] text-[#C7A5A8] block font-sans">Days</span>
+                  <span className="text-sm font-bold text-white">{ov?.totalDays ?? selectedDays}</span>
                 </div>
-                <div>
-                  <span className="text-[11px] text-slate-400 block mb-1">End Date</span>
-                  <input
-                    type="date"
-                    value={customEnd}
-                    onChange={(e) => setCustomEnd(e.target.value)}
-                    className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-xs text-white"
-                  />
+                <div className="p-2.5 rounded-lg bg-[#171014] border border-[#49202C]/60">
+                  <span className="text-[10px] text-[#C7A5A8] block font-sans">Bookings</span>
+                  <span className="text-sm font-bold text-[#D7FF00]">{ov?.totalBookings ?? '--'}</span>
+                </div>
+                <div className="p-2.5 rounded-lg bg-[#171014] border border-[#49202C]/60">
+                  <span className="text-[10px] text-[#C7A5A8] block font-sans">Total Billed</span>
+                  <span className="text-sm font-bold text-white">
+                    {ov ? `₹${ov.totalBilledRupees.toLocaleString('en-IN')}` : '--'}
+                  </span>
+                </div>
+                <div className="p-2.5 rounded-lg bg-[#171014] border border-[#49202C]/60">
+                  <span className="text-[10px] text-[#C7A5A8] block font-sans">Collected</span>
+                  <span className="text-sm font-bold text-emerald-400">
+                    {ov ? `₹${ov.totalCollectedRupees.toLocaleString('en-IN')}` : '--'}
+                  </span>
+                </div>
+                <div className="p-2.5 rounded-lg bg-[#171014] border border-[#49202C]/60">
+                  <span className="text-[10px] text-[#C7A5A8] block font-sans">Pending</span>
+                  <span className="text-sm font-bold text-amber-300">
+                    {ov ? `₹${ov.totalPendingRupees.toLocaleString('en-IN')}` : '--'}
+                  </span>
                 </div>
               </div>
             )}
           </div>
         </div>
 
-        {/* Modal Footer */}
-        <div className="p-5 border-t border-[#49202C] bg-[#171014] flex items-center justify-between">
-          <div className="text-[11px] text-[#C7A5A8]">
-            Format: <span className="font-bold uppercase text-[#D7FF00]">{selectedFormat}</span> • Period: <span className="font-bold text-white">{dateRange}</span>
-          </div>
-          <div className="flex items-center gap-3">
+        {/* Footer: Only Two Download Formats */}
+        <div className="p-5 border-t border-[#49202C] bg-[#171014] flex flex-col sm:flex-row items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={Boolean(exportingFormat)}
+            className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-400 hover:text-white transition-colors"
+          >
+            Cancel
+          </button>
+
+          <div className="flex items-center gap-3 w-full sm:w-auto">
             <button
               type="button"
-              onClick={onClose}
-              disabled={exporting}
-              className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-400 hover:text-white transition-colors"
+              onClick={() => handleDownload('pdf')}
+              disabled={Boolean(exportingFormat) || selectedDays <= 0}
+              className="flex-1 sm:flex-initial flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#851B2B] hover:bg-[#6E1623] text-white font-bold text-xs uppercase tracking-wider font-heading shadow-md shadow-[#851B2B]/25 transition-all disabled:opacity-50"
             >
-              Cancel
-            </button>
-            <button
-              type="button"
-              onClick={handleExport}
-              disabled={exporting}
-              className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#D7FF00] to-[#b8db00] text-[#171014] font-bold text-xs uppercase tracking-wider font-heading shadow-md shadow-[#D7FF00]/20 hover:brightness-105 active:scale-95 transition-all disabled:opacity-50"
-            >
-              {exporting ? (
+              {exportingFormat === 'pdf' ? (
                 <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  Generating...
+                  <Loader2 className="w-4 h-4 animate-spin" /> Generating PDF...
                 </>
               ) : (
                 <>
-                  <Download className="w-4 h-4" />
-                  Download Export
+                  <Printer className="w-4 h-4 text-[#D7FF00]" /> Download PDF
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleDownload('xlsx')}
+              disabled={Boolean(exportingFormat) || selectedDays <= 0}
+              className="flex-1 sm:flex-initial flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#D7FF00] to-[#b8db00] text-[#171014] font-bold text-xs uppercase tracking-wider font-heading shadow-md shadow-[#D7FF00]/20 hover:brightness-105 transition-all disabled:opacity-50"
+            >
+              {exportingFormat === 'xlsx' ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" /> Generating Excel...
+                </>
+              ) : (
+                <>
+                  <FileSpreadsheet className="w-4 h-4" /> Download Excel
                 </>
               )}
             </button>

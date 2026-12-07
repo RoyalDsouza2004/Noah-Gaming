@@ -57,6 +57,10 @@ const authorizeReportAccess = (req, res, next) => {
 // Enforce authentication & RBAC
 router.use(authenticate, authorizeReportAccess);
 
+// Single Consolidated Booking Report (Admin only via authorizeReportAccess)
+router.get('/consolidated/preview', reportsController.getConsolidatedPreviewHandler);
+router.get('/consolidated/export', reportsController.exportConsolidatedReportHandler);
+
 // Comprehensive Master Business Report
 router.get('/master', (req, res, next) => {
   req.params.reportType = 'master';
