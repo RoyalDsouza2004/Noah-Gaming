@@ -63,6 +63,18 @@ export function isMultiplayerGame(game) {
   return false;
 }
 
+const THIRTY_MINUTES_MS = 30 * 60 * 1000;
+
+/**
+ * Rounds a timestamp UP to the next 30-minute boundary (IST & UTC share exact 30-min boundaries since IST is +5:30).
+ * e.g. 11:23 -> 11:30, 12:30 -> 12:30, 12:31 -> 13:00
+ */
+export function roundUpToNext30MinBoundary(date) {
+  const d = date instanceof Date ? date : new Date(date);
+  if (isNaN(d.getTime())) return d;
+  return new Date(Math.ceil(d.getTime() / THIRTY_MINUTES_MS) * THIRTY_MINUTES_MS);
+}
+
 /**
  * Checks real-time availability for a specific device and time interval
  * @param {string} deviceId
@@ -156,11 +168,12 @@ export async function checkSlotAvailability(deviceId, startAt, endAt, gameId = n
   }
 
   // 3. Overlapping Bookings check
-  // Any active/blocking booking where startAt < slotEnd && endAt > slotStart
+  // Any active/blocking booking where startAt < slotEnd && roundUpToNext30MinBoundary(endAt) > slotStart
   // Includes combined bookings (via `devices` array) and individual bookings (`device`).
   // Shared sessions are completely disabled: ANY active booking reserves the entire station.
   const nowCheck = new Date();
-  const overlappingBookings = await Booking.find({
+  const lookbackStart = new Date(startAt.getTime() - THIRTY_MINUTES_MS);
+  const candidateBookings = await Booking.find({
     $or: [{ device: device._id }, { devices: device._id }],
     $and: [
       {
@@ -178,8 +191,13 @@ export async function checkSlotAvailability(deviceId, startAt, endAt, gameId = n
     ],
     sessionStatus: { $ne: 'COMPLETED' },
     startAt: { $lt: endAt },
-    endAt: { $gt: startAt },
+    endAt: { $gt: lookbackStart },
   }).populate('customer', 'name phone').populate('game');
+
+  const overlappingBookings = candidateBookings.filter((b) => {
+    const effectiveEnd = roundUpToNext30MinBoundary(b.endAt);
+    return new Date(b.startAt).getTime() < endAt.getTime() && effectiveEnd.getTime() > startAt.getTime();
+  });
 
   if (overlappingBookings.length > 0) {
     const firstBooking = overlappingBookings[0];

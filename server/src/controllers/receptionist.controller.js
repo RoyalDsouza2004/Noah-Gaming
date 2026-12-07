@@ -351,3 +351,16 @@ export const getActivityLogsHandler = async (req, res, next) => {
     next(err);
   }
 };
+
+export const getAvailabilityTimelineHandler = async (req, res, next) => {
+  try {
+    const { date } = req.query;
+    const timeline = await receptionistService.getEquipmentAvailabilityTimeline(date || null);
+    res.status(200).json({
+      success: true,
+      data: timeline,
+    });
+  } catch (err) {
+    next(err);
+  }
+};

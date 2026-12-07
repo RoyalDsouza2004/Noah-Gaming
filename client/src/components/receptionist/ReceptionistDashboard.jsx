@@ -14,6 +14,7 @@ import { CheckInModal } from './CheckInModal.jsx';
 import { CheckoutModal } from './CheckoutModal.jsx';
 import { QuickRegisterModal } from './QuickRegisterModal.jsx';
 import { CollectPaymentModal } from './CollectPaymentModal.jsx';
+import { EquipmentTimeline } from './EquipmentTimeline.jsx';
 import { ReceiptModal } from '../payment/ReceiptModal.jsx';
 import { UserManagementTab } from '../admin/UserManagementTab.jsx';
 import { PushNotificationSettings } from '../notifications/PushNotificationSettings.jsx';
@@ -122,11 +123,13 @@ export const ReceptionistDashboard = ({ onClose, initialTab = 'live', onTabChang
   const [walkInPlayersCount, setWalkInPlayersCount] = useState(1);
   const [walkInDuration, setWalkInDuration] = useState(1);
   const [walkInStartTime, setWalkInStartTime] = useState('');
+  const [walkInPaymentOption, setWalkInPaymentOption] = useState('PAY_NOW'); // 'PAY_NOW' | 'PAY_LATER'
   const [walkInPaymentMethod, setWalkInPaymentMethod] = useState('CASH');
   const [walkInPaymentAmountRupees, setWalkInPaymentAmountRupees] = useState(0);
   const [walkInAutoCheckIn, setWalkInAutoCheckIn] = useState(true);
   const [walkInNotes, setWalkInNotes] = useState('');
   const [walkInSubmitting, setWalkInSubmitting] = useState(false);
+  const [timelineRefreshSignal, setTimelineRefreshSignal] = useState(0);
 
   // Tab 3: Today's Bookings Filter & Search
   const [bookingFilterStatus, setBookingFilterStatus] = useState('');
@@ -170,6 +173,7 @@ export const ReceptionistDashboard = ({ onClose, initialTab = 'live', onTabChang
       if (gamesRes?.success) setGamesList(gamesRes.data?.games || gamesRes.data || []);
       if (pricingRes?.success && pricingRes.data?.pricingPlans) setPricingPlans(pricingRes.data.pricingPlans);
       if (statusRes?.success) setOperatingStatus(statusRes.data);
+      setTimelineRefreshSignal((n) => n + 1);
     } catch (err) {
       console.error('Error fetching receptionist data:', err);
     } finally {
@@ -374,10 +378,14 @@ export const ReceptionistDashboard = ({ onClose, initialTab = 'live', onTabChang
 
   const walkInTotalPrice = calculateWalkInPrice();
 
-  // Auto-sync payment input with calculated price
+  // Auto-sync payment input with calculated price and Pay Now / Pay Later choice
   useEffect(() => {
-    setWalkInPaymentAmountRupees(walkInTotalPrice);
-  }, [walkInTotalPrice]);
+    if (walkInPaymentOption === 'PAY_LATER') {
+      setWalkInPaymentAmountRupees(0);
+    } else {
+      setWalkInPaymentAmountRupees(walkInTotalPrice);
+    }
+  }, [walkInTotalPrice, walkInPaymentOption]);
 
   // Auto-set immediate start time
   useEffect(() => {
@@ -418,7 +426,10 @@ export const ReceptionistDashboard = ({ onClose, initialTab = 'live', onTabChang
       const isPool = walkInSelectedDevice?.deviceType === 'POOL';
       const effectiveCategory = isPool ? 'NONE' : isExclusiveGame ? 'EXCLUSIVE' : 'NON_EXCLUSIVE';
       const bookingType = 'PRIVATE';
-      const paymentAmountPaise = Math.round(Number(walkInPaymentAmountRupees || 0) * 100);
+      const paymentAmountPaise =
+        walkInPaymentOption === 'PAY_LATER'
+          ? 0
+          : Math.round(Number(walkInPaymentAmountRupees || 0) * 100);
       const effectivePlayers = isPool || isExclusiveGame
         ? 1
         : isCombined
@@ -456,6 +467,7 @@ export const ReceptionistDashboard = ({ onClose, initialTab = 'live', onTabChang
         setWalkInSelectedGame(null);
         setWalkInPricingCategory('NON_EXCLUSIVE');
         setWalkInCustomerQuery('');
+        setWalkInPaymentOption('PAY_NOW');
         setWalkInPaymentAmountRupees(0);
         setWalkInNotes('');
         setActiveTab('live'); // Switch to live console monitoring
@@ -1067,6 +1079,25 @@ export const ReceptionistDashboard = ({ onClose, initialTab = 'live', onTabChang
                                 {format12HourRange(currentSession.startTime, currentSession.endTime)}
                               </span>
                             </div>
+                            <div className="flex items-center justify-between pt-1 border-t border-slate-800/60">
+                              <span className="text-slate-500 dark:text-slate-400">Payment:</span>
+                              {currentSession.balanceRemainingPaise > 0 ? (
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40 font-mono">
+                                  {currentSession.amountPaidPaise > 0 ? 'Partial' : 'Payment Pending'} • ₹{currentSession.balanceRemainingRupees} Due
+                                </span>
+                              ) : (
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
+                                  ✓ Paid
+                                </span>
+                              )}
+                            </div>
+                            {currentSession.balanceRemainingPaise > 0 && (
+                              <div className="flex items-center justify-between text-[11px] font-mono text-slate-400">
+                                <span>Bill: ₹{currentSession.totalAmountRupees || currentSession.balanceRemainingRupees}</span>
+                                <span>Paid: ₹{currentSession.amountPaidRupees || 0}</span>
+                                <span className="text-amber-300 font-bold">Due: ₹{currentSession.balanceRemainingRupees}</span>
+                              </div>
+                            )}
                           </div>
 
                           {/* Live Countdown Clock */}
@@ -1228,11 +1259,19 @@ export const ReceptionistDashboard = ({ onClose, initialTab = 'live', onTabChang
                             </td>
                             <td className="p-3.5">
                               {session.balanceRemainingPaise > 0 ? (
-                                <span className="text-amber-400 font-semibold font-mono">
-                                  ₹{session.balanceRemainingRupees} Due
-                                </span>
+                                <div className="space-y-0.5">
+                                  <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                                    {session.amountPaidPaise > 0 ? 'Partially Paid' : 'Payment Pending'}
+                                  </span>
+                                  <div className="text-[11px] font-mono text-slate-400">
+                                    Bill ₹{session.totalAmountRupees} • Paid ₹{session.amountPaidRupees}
+                                  </div>
+                                  <div className="text-[11px] font-mono font-bold text-amber-300">
+                                    Due: ₹{session.balanceRemainingRupees}
+                                  </div>
+                                </div>
                               ) : (
-                                <span className="text-emerald-400 font-semibold">✓ Paid</span>
+                                <span className="text-emerald-400 font-semibold">✓ Paid (₹{session.totalAmountRupees})</span>
                               )}
                             </td>
                             <td className="p-3.5 text-right space-x-2">
@@ -1268,6 +1307,45 @@ export const ReceptionistDashboard = ({ onClose, initialTab = 'live', onTabChang
             )}
             </div>
           </div>
+        )}
+
+        {/* VISUAL EQUIPMENT AVAILABILITY TIMELINE (Positioned between Live Consoles and Walk-In Counter POS) */}
+        {(activeTab === 'live' || activeTab === 'walkin') && (
+          <EquipmentTimeline
+            refreshSignal={timelineRefreshSignal}
+            onSelectAvailableSlot={({ row, startTime }) => {
+              if (row.isCombinedBooking) {
+                setWalkInSelectedDevice({
+                  _id: 'BOTH_PS5',
+                  name: 'Book Both PS5 (PS1 + PS2)',
+                  deviceType: 'PS5',
+                  deviceCode: 'BOTH-PS5',
+                  capacity: 8,
+                  isCombinedBooking: true,
+                });
+                if (walkInPlayersCount < 2) setWalkInPlayersCount(2);
+              } else {
+                const matchedDev = devicesList.find((d) => String(d._id) === String(row.deviceId));
+                if (matchedDev) {
+                  setWalkInSelectedDevice(matchedDev);
+                }
+              }
+              setWalkInSelectedGame(null);
+              setWalkInPricingCategory('NON_EXCLUSIVE');
+              if (startTime) setWalkInStartTime(startTime);
+              setActiveTab('walkin');
+              toast.success(`Prefilled ${row.label} at ${format12HourTime(startTime)} in Walk-In POS`);
+            }}
+            onSelectBooking={(blk) => {
+              const activeMatch = activeSessions.find((s) => s.bookingId === blk.bookingId);
+              if (activeMatch) {
+                setExtendModalSession(activeMatch);
+              } else {
+                setBookingSearchQuery(blk.bookingId);
+                setActiveTab('bookings');
+              }
+            }}
+          />
         )}
 
         {/* TAB 2: WALK-IN BOOKING COUNTER POS */}
@@ -1857,60 +1935,104 @@ export const ReceptionistDashboard = ({ onClose, initialTab = 'live', onTabChang
                   </span>
                 </div>
 
-                {/* Payment Collection Options */}
-                <div className="pt-3 border-t border-slate-800 grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1">
-                      Payment Mode
-                    </label>
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setWalkInPaymentMethod('CASH')}
-                        className={`flex-1 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
-                          walkInPaymentMethod === 'CASH'
-                            ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                            : 'bg-slate-900 text-slate-400 border-slate-800'
-                        }`}
-                      >
-                        💵 Cash
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setWalkInPaymentMethod('COUNTER_UPI')}
-                        className={`flex-1 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
-                          walkInPaymentMethod === 'COUNTER_UPI'
-                            ? 'bg-[#851B2B]/25 text-[#FFF4E8] border-[#49202C]'
-                            : 'bg-slate-900 text-slate-400 border-slate-800'
-                        }`}
-                      >
-                        📱 UPI QR
-                      </button>
-                    </div>
+                {/* Pay Now vs Pay Later Selector */}
+                <div className="pt-3 border-t border-slate-800 space-y-3">
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWalkInPaymentOption('PAY_NOW');
+                        setWalkInPaymentAmountRupees(walkInTotalPrice);
+                      }}
+                      className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all ${
+                        walkInPaymentOption === 'PAY_NOW'
+                          ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50 shadow-sm'
+                          : 'bg-slate-900 text-slate-400 border-slate-800 hover:border-slate-700'
+                      }`}
+                    >
+                      💳 Pay Now (Counter)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWalkInPaymentOption('PAY_LATER');
+                        setWalkInPaymentAmountRupees(0);
+                      }}
+                      className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all ${
+                        walkInPaymentOption === 'PAY_LATER'
+                          ? 'bg-amber-500/20 text-amber-300 border-amber-500/50 shadow-sm'
+                          : 'bg-slate-900 text-slate-400 border-slate-800 hover:border-slate-700'
+                      }`}
+                    >
+                      ⏳ Pay Later (At Checkout)
+                    </button>
                   </div>
 
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1">
-                      Amount Collected at Counter (₹)
-                    </label>
-                    <div className="flex gap-2">
-                      <input
-                        type="number"
-                        min={0}
-                        max={walkInTotalPrice}
-                        value={walkInPaymentAmountRupees}
-                        onChange={(e) => setWalkInPaymentAmountRupees(Number(e.target.value))}
-                        className="flex-1 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs font-mono font-bold text-white focus:outline-none focus:border-[#851B2B]"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setWalkInPaymentAmountRupees(walkInTotalPrice)}
-                        className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-[#851B2B]/25 text-[#FFF4E8] border border-[#49202C] hover:bg-[#851B2B]/40"
-                      >
-                        Full (₹{walkInTotalPrice})
-                      </button>
+                  {walkInPaymentOption === 'PAY_LATER' ? (
+                    <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 flex items-center justify-between">
+                      <span>
+                        <strong>Pay Later Selected:</strong> Session starts immediately with ₹0 collected. Payment status will be marked <strong>Pending</strong> and settled at checkout.
+                      </span>
+                      <span className="font-mono font-bold text-amber-300 ml-3 shrink-0">
+                        Due: ₹{walkInTotalPrice}
+                      </span>
                     </div>
-                  </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-300 mb-1">
+                          Payment Mode
+                        </label>
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setWalkInPaymentMethod('CASH')}
+                            className={`flex-1 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
+                              walkInPaymentMethod === 'CASH'
+                                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                                : 'bg-slate-900 text-slate-400 border-slate-800'
+                            }`}
+                          >
+                            💵 Cash
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setWalkInPaymentMethod('COUNTER_UPI')}
+                            className={`flex-1 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
+                              walkInPaymentMethod === 'COUNTER_UPI'
+                                ? 'bg-[#851B2B]/25 text-[#FFF4E8] border-[#49202C]'
+                                : 'bg-slate-900 text-slate-400 border-slate-800'
+                            }`}
+                          >
+                            📱 UPI QR
+                          </button>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-300 mb-1">
+                          Amount Collected at Counter (₹)
+                        </label>
+                        <div className="flex gap-2">
+                          <input
+                            type="number"
+                            min={0}
+                            max={walkInTotalPrice}
+                            value={walkInPaymentAmountRupees}
+                            onChange={(e) => setWalkInPaymentAmountRupees(Number(e.target.value))}
+                            className="flex-1 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs font-mono font-bold text-white focus:outline-none focus:border-[#851B2B]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setWalkInPaymentAmountRupees(walkInTotalPrice)}
+                            className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-[#851B2B]/25 text-[#FFF4E8] border border-[#49202C] hover:bg-[#851B2B]/40"
+                          >
+                            Full (₹{walkInTotalPrice})
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
 

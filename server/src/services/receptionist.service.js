@@ -9,10 +9,10 @@ import MembershipPlan from '../models/MembershipPlan.js';
 import MembershipSubscription from '../models/MembershipSubscription.js';
 import ActivityLog from '../models/ActivityLog.js';
 import GamingSession from '../models/GamingSession.js';
-import { createBookingAtomic } from './booking.service.js';
+import { createBookingAtomic, roundUpToNext30MinBoundary } from './booking.service.js';
 import { calculateSessionPrice, computeDurationCostPaise } from '../utils/pricingCalculator.js';
 import { generateReceipt } from '../utils/receiptGenerator.js';
-import { formatISTDate, formatISTTime } from '../utils/timeSlots.js';
+import { formatISTDate, formatISTTime, parseISTDateTime } from '../utils/timeSlots.js';
 import {
   normalizePhone,
   isValidIndianPhone,
@@ -189,6 +189,13 @@ export async function getReceptionistDashboardStats() {
             remainingMinutes: Math.ceil(sessionRemainingSeconds / 60),
             sessionStatus: primarySession.sessionStatus,
             paymentStatus: primarySession.paymentStatus,
+            isCombinedBooking: Boolean(primarySession.isCombinedBooking),
+            totalAmountPaise: primarySession.totalAmount || 0,
+            totalAmountRupees: (primarySession.totalAmount || 0) / 100,
+            amountPaidPaise: primarySession.amountPaid || 0,
+            amountPaidRupees: (primarySession.amountPaid || 0) / 100,
+            originalAmountPaise: Math.max(0, (primarySession.totalAmount || 0) - (primarySession.extensionTotalAmountPaise || 0)),
+            originalAmountRupees: Math.max(0, (primarySession.totalAmount || 0) - (primarySession.extensionTotalAmountPaise || 0)) / 100,
             balanceRemainingPaise: primarySession.balanceRemaining,
             balanceRemainingRupees: primarySession.balanceRemaining / 100,
           }
@@ -893,6 +900,17 @@ export async function getActiveSessions() {
       startAt: s.startAt,
       endAt: s.endAt,
       duration: s.duration,
+      originalDurationHours: Math.max(
+        0.5,
+        (s.duration || 1) - (s.extensions || []).reduce((acc, ext) => acc + (ext.extendedDurationHours || 0), 0)
+      ),
+      originalAmountPaise: Math.max(0, (s.totalAmount || 0) - (s.extensionTotalAmountPaise || 0)),
+      originalAmountRupees: Math.max(0, (s.totalAmount || 0) - (s.extensionTotalAmountPaise || 0)) / 100,
+      extensionTotalAmountPaise: s.extensionTotalAmountPaise || 0,
+      extensionTotalAmountRupees: (s.extensionTotalAmountPaise || 0) / 100,
+      isCombinedBooking: Boolean(s.isCombinedBooking),
+      devices: s.devices || [],
+      gameClassification: s.gameClassification || 'NON_EXCLUSIVE',
       totalAmountPaise: s.totalAmount,
       totalAmountRupees: s.totalAmount / 100,
       amountPaidPaise: s.amountPaid,
@@ -1543,12 +1561,58 @@ export async function completeSession({
     throw err;
   }
 
-  const now = new Date();
+  // Idempotency guard: if already completed, do not create duplicate payments or logs
+  if (booking.sessionStatus === 'COMPLETED' && booking.bookingStatus === 'COMPLETED') {
+    return {
+      booking,
+      payment: null,
+      alreadyCompleted: true,
+    };
+  }
 
-  // Collect any remaining balance if submitted
+  const now = new Date();
+  const sessionStart = booking.sessionStartedAt || booking.startAt;
+  const actualDurationMinutes = Math.max(1, Math.round((now.getTime() - new Date(sessionStart).getTime()) / 60000));
+
+  // Atomically claim completion transition so two simultaneous checkout clicks cannot double-process
+  const completionLock = await Booking.findOneAndUpdate(
+    { _id: booking._id, sessionStatus: { $ne: 'COMPLETED' } },
+    {
+      $set: {
+        sessionStatus: 'COMPLETED',
+        bookingStatus: 'COMPLETED',
+        sessionCompletedAt: now,
+        sessionCompletedBy: staffUser._id,
+        actualDurationMinutes,
+        ...(notes
+          ? { notes: `${booking.notes ? `${booking.notes} | ` : ''}Completion Note: ${notes}` }
+          : {}),
+      },
+    },
+    { new: true }
+  );
+
+  if (!completionLock) {
+    const existingCompleted = await Booking.findById(booking._id).populate('customer device devices game payments');
+    return {
+      booking: existingCompleted,
+      payment: null,
+      alreadyCompleted: true,
+    };
+  }
+
+  booking.sessionStatus = completionLock.sessionStatus;
+  booking.bookingStatus = completionLock.bookingStatus;
+  booking.sessionCompletedAt = completionLock.sessionCompletedAt;
+  booking.sessionCompletedBy = completionLock.sessionCompletedBy;
+  booking.actualDurationMinutes = completionLock.actualDurationMinutes;
+  booking.notes = completionLock.notes;
+
+  // Collect full or partial remaining balance if submitted (never create fake payments for Pay Later / Checkout Without Payment)
   let paymentRecord = null;
-  if (paymentCollection && paymentCollection.amountPaise > 0) {
-    const payAmount = Math.min(paymentCollection.amountPaise, booking.balanceRemaining);
+  if (paymentCollection && Number(paymentCollection.amountPaise) > 0 && booking.balanceRemaining > 0) {
+    const requestedPaise = Math.round(Number(paymentCollection.amountPaise));
+    const payAmount = Math.min(requestedPaise, booking.balanceRemaining);
     const internalPaymentId = `PAY-${now.toISOString().slice(0, 10).replace(/-/g, '')}-${Math.floor(10000 + Math.random() * 90000)}`;
     const receiptNumber = `REC-SETTLE-${now.toISOString().slice(0, 10).replace(/-/g, '')}-${Math.floor(10000 + Math.random() * 90000)}`;
 
@@ -1572,23 +1636,13 @@ export async function completeSession({
     booking.payments.push(paymentRecord._id);
     booking.amountPaid = (booking.amountPaid || 0) + payAmount;
     booking.balanceRemaining = Math.max(0, booking.totalAmount - booking.amountPaid);
-    booking.paymentStatus = booking.balanceRemaining === 0 ? 'PAID' : 'PARTIALLY_PAID';
+    booking.paymentStatus =
+      booking.balanceRemaining === 0 ? 'PAID' : booking.amountPaid > 0 ? 'PARTIALLY_PAID' : 'PENDING';
+    if (booking.advanceRequired && booking.amountPaid >= (booking.advanceAmount || 0)) {
+      booking.isAdvancePaid = true;
+    }
+    await booking.save();
   }
-
-  // Calculate actual duration in minutes
-  const sessionStart = booking.sessionStartedAt || booking.startAt;
-  const actualDurationMinutes = Math.max(1, Math.round((now.getTime() - new Date(sessionStart).getTime()) / 60000));
-
-  booking.sessionStatus = 'COMPLETED';
-  booking.bookingStatus = 'COMPLETED';
-  booking.sessionCompletedAt = now;
-  booking.sessionCompletedBy = staffUser._id;
-  booking.actualDurationMinutes = actualDurationMinutes;
-  if (notes) {
-    booking.notes = `${booking.notes ? `${booking.notes} | ` : ''}Completion Note: ${notes}`;
-  }
-
-  await booking.save();
 
   // Update or record membership usage if membership applied (always ensuring valid subscription ref)
   if (booking.membershipApplied && booking.customer) {
@@ -1716,10 +1770,27 @@ export async function collectReceptionistOfflinePayment({
     throw err;
   }
 
-  const actualPay = Math.min(payAmount, booking.balanceRemaining);
+  const actualPay = Math.min(Math.round(payAmount), booking.balanceRemaining);
   const now = new Date();
   const internalPaymentId = `PAY-${now.toISOString().slice(0, 10).replace(/-/g, '')}-${Math.floor(10000 + Math.random() * 90000)}`;
   const receiptNumber = `REC-COUNTER-${now.toISOString().slice(0, 10).replace(/-/g, '')}-${Math.floor(10000 + Math.random() * 90000)}`;
+
+  // Atomically reserve the balance deduction on Booking first so concurrent payment requests cannot double-collect
+  const lockedBooking = await Booking.findOneAndUpdate(
+    { _id: booking._id, balanceRemaining: { $gte: actualPay } },
+    {
+      $inc: {
+        amountPaid: actualPay,
+        balanceRemaining: -actualPay,
+      },
+    },
+    { new: true }
+  );
+  if (!lockedBooking) {
+    const err = new Error('Booking balance was already updated concurrently. Please refresh and try again.');
+    err.status = 409;
+    throw err;
+  }
 
   const normalizedMethod =
     paymentMethod === 'CARD'
@@ -1734,33 +1805,42 @@ export async function collectReceptionistOfflinePayment({
       ? 'OFFLINE_COUNTER_UPI'
       : 'OFFLINE_CASH';
 
-  const paymentRecord = await Payment.create({
-    paymentId: internalPaymentId,
-    receiptNumber,
-    customer: booking.customer._id,
-    booking: booking._id,
-    collectedBy: staffUser._id,
-    amount: actualPay,
-    currency: 'INR',
-    paymentMethod: normalizedMethod,
-    paymentGateway: resolvedGateway,
-    paymentStatus: 'PAID',
-    paymentPurpose: 'BOOKING_BALANCE',
-    transactionReference: transactionReference || 'Front Desk Cash/UPI/Card',
-    paidAt: now,
-    notes: notes || `Offline payment collected at reception counter by ${staffUser.name || 'Staff'}`,
-    auditTrail: [
-      {
-        status: 'PAID',
-        changedBy: staffUser._id,
-        reason: `Collected ₹${actualPay / 100} via ${normalizedMethod}`,
-        timestamp: now,
-      },
-    ],
-  });
+  let paymentRecord;
+  try {
+    paymentRecord = await Payment.create({
+      paymentId: internalPaymentId,
+      receiptNumber,
+      customer: booking.customer._id,
+      booking: booking._id,
+      collectedBy: staffUser._id,
+      amount: actualPay,
+      currency: 'INR',
+      paymentMethod: normalizedMethod,
+      paymentGateway: resolvedGateway,
+      paymentStatus: 'PAID',
+      paymentPurpose: 'BOOKING_BALANCE',
+      transactionReference: transactionReference || 'Front Desk Cash/UPI/Card',
+      paidAt: now,
+      notes: notes || `Offline payment collected at reception counter by ${staffUser.name || 'Staff'}`,
+      auditTrail: [
+        {
+          status: 'PAID',
+          changedBy: staffUser._id,
+          reason: `Collected ₹${actualPay / 100} via ${normalizedMethod}`,
+          timestamp: now,
+        },
+      ],
+    });
+  } catch (payErr) {
+    // Roll back atomic balance increment if Payment creation failed
+    await Booking.findByIdAndUpdate(booking._id, {
+      $inc: { amountPaid: -actualPay, balanceRemaining: actualPay },
+    });
+    throw payErr;
+  }
 
   booking.payments.push(paymentRecord._id);
-  booking.amountPaid = (booking.amountPaid || 0) + actualPay;
+  booking.amountPaid = lockedBooking.amountPaid;
   booking.balanceRemaining = Math.max(0, booking.totalAmount - booking.amountPaid);
   booking.paymentStatus = booking.balanceRemaining === 0 ? 'PAID' : 'PARTIALLY_PAID';
   if (booking.advanceRequired && booking.amountPaid >= (booking.advanceAmount || 0)) {
@@ -1927,7 +2007,7 @@ export async function getBookingDetailsForReceptionist(bookingId) {
  */
 export async function getPendingPaymentsList() {
   const bookings = await Booking.find({
-    bookingStatus: { $nin: ['CANCELLED'] },
+    bookingStatus: { $nin: ['CANCELLED', 'REJECTED', 'EXPIRED'] },
     balanceRemaining: { $gt: 0 },
   })
     .populate('customer device devices game payments')
@@ -1935,5 +2015,205 @@ export async function getPendingPaymentsList() {
     .limit(100);
 
   return bookings;
+}
+
+/**
+ * 18. Equipment Availability Timeline (PS5 Station 1, PS5 Station 2, Book Both PS5, Pool Table)
+ * - Displays exact persisted startAt/endAt timestamps for occupied blocks.
+ * - Rounds nextAvailableAt UP to the next 30-minute boundary (e.g. 12:23 -> 12:30, 12:30 -> 12:30, 12:31 -> 1:00).
+ * - Excludes cancelled, rejected, expired, and checked-out (COMPLETED) bookings regardless of payment status.
+ */
+export async function getEquipmentAvailabilityTimeline(dateStr = null, referenceNow = null) {
+  const now = referenceNow ? new Date(referenceNow) : new Date();
+  const todayIST = formatISTDate(now);
+  const targetDate = dateStr && /^\d{4}-\d{2}-\d{2}$/.test(dateStr) ? dateStr : todayIST;
+
+  const effectiveSchedule = await scheduleService.getEffectiveDaySchedule(targetDate);
+  const openTime = effectiveSchedule.openTime || '10:00';
+  const closeTime = effectiveSchedule.closeTime || '23:00';
+  const dayOpenAt = parseISTDateTime(targetDate, openTime);
+  const dayCloseAt = parseISTDateTime(targetDate, closeTime);
+
+  const devices = await Device.find({ status: { $ne: 'INACTIVE' } }).sort({ deviceCode: 1, name: 1 }).lean();
+  const ps5Devices = devices.filter((d) => d.deviceType === 'PS5');
+  const poolDevice = devices.find((d) => d.deviceType === 'POOL') || null;
+  const ps1 = ps5Devices[0] || null;
+  const ps2 = ps5Devices[1] || null;
+
+  const blockingBookings = await Booking.find({
+    bookingStatus: { $nin: ['CANCELLED', 'REJECTED', 'EXPIRED'] },
+    sessionStatus: { $ne: 'COMPLETED' },
+    $or: [
+      { bookingStatus: 'CONFIRMED' },
+      {
+        bookingStatus: 'PENDING',
+        $or: [{ paymentExpiresAt: null }, { paymentExpiresAt: { $gt: now } }],
+      },
+    ],
+    startAt: { $lt: dayCloseAt },
+    endAt: { $gt: dayOpenAt },
+  })
+    .populate('customer', 'name phone')
+    .populate('device', 'name deviceCode deviceType')
+    .populate('devices', 'name deviceCode deviceType')
+    .populate('game', 'name isExclusive')
+    .sort({ startAt: 1 })
+    .lean();
+
+  const serializeBlock = (b) => {
+    const startAt = new Date(b.startAt);
+    const endAt = new Date(b.endAt);
+    const isActive =
+      ['ACTIVE', 'EXTENDED', 'TIME_EXPIRED', 'AWAITING_RECEPTIONIST'].includes(b.sessionStatus) ||
+      (now >= startAt && now < endAt);
+    const gameName = b.isVenueSelection
+      ? 'Select Game at Venue'
+      : b.game?.name || b.gameTitle || (b.device?.deviceType === 'POOL' ? '8-Ball Pool' : 'PS5 Session');
+
+    return {
+      _id: b._id,
+      bookingId: b.bookingId,
+      customerName: b.customer?.name || 'Walk-In Player',
+      gameName,
+      gameClassification: b.gameClassification || 'NON_EXCLUSIVE',
+      isCombinedBooking: Boolean(b.isCombinedBooking || (Array.isArray(b.devices) && b.devices.length > 1)),
+      bookingStatus: b.bookingStatus,
+      sessionStatus: b.sessionStatus,
+      paymentStatus: b.paymentStatus,
+      balanceRemainingPaise: b.balanceRemaining || 0,
+      balanceRemainingRupees: (b.balanceRemaining || 0) / 100,
+      startAt,
+      endAt,
+      startTime: formatISTTime(startAt),
+      endTime: formatISTTime(endAt),
+      isActive,
+      isUpcoming: !isActive && startAt > now,
+    };
+  };
+
+  const computeNextAvailable = (blocks, isMaint) => {
+    if (effectiveSchedule.isClosed || isMaint) {
+      return { nextAvailableAt: null, nextAvailableTime: null };
+    }
+    const THIRTY_MIN = 30 * 60 * 1000;
+    const baseStart = targetDate === todayIST ? new Date(Math.max(dayOpenAt.getTime(), now.getTime())) : dayOpenAt;
+    let candidate = roundUpToNext30MinBoundary(baseStart);
+
+    // Sort by startAt ascending and advance candidate past any overlapping or <=30m-close block
+    const sorted = [...blocks].sort((a, b) => new Date(a.startAt) - new Date(b.startAt));
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const blk of sorted) {
+        const blkStart = new Date(blk.startAt).getTime();
+        const blkRoundedEnd = roundUpToNext30MinBoundary(blk.endAt).getTime();
+        const candidateEnd = candidate.getTime() + THIRTY_MIN;
+        if (blkStart < candidateEnd && blkRoundedEnd > candidate.getTime()) {
+          candidate = new Date(blkRoundedEnd);
+          changed = true;
+        }
+      }
+    }
+
+    if (candidate.getTime() + THIRTY_MIN > dayCloseAt.getTime()) {
+      return { nextAvailableAt: null, nextAvailableTime: null };
+    }
+    return {
+      nextAvailableAt: candidate,
+      nextAvailableTime: formatISTTime(candidate),
+    };
+  };
+
+  const matchesDevice = (b, devId) => {
+    if (!devId) return false;
+    const idStr = String(devId);
+    if (b.device && String(b.device._id || b.device) === idStr) return true;
+    if (Array.isArray(b.devices) && b.devices.some((d) => String(d._id || d) === idStr)) return true;
+    return false;
+  };
+
+  const buildRow = ({ key, label, subtitle, deviceDoc, blocks, isCombinedRow = false }) => {
+    const isMaint = deviceDoc ? deviceDoc.status === 'MAINTENANCE' : false;
+    const serialized = blocks.map(serializeBlock);
+    const activeBlock = serialized.find((blk) => blk.isActive) || null;
+    const upcomingBlock = serialized.find((blk) => blk.isUpcoming) || null;
+    const { nextAvailableAt, nextAvailableTime } = computeNextAvailable(serialized, isMaint);
+
+    let currentStatus = 'AVAILABLE';
+    if (effectiveSchedule.isClosed) currentStatus = 'CLOSED';
+    else if (isMaint) currentStatus = 'MAINTENANCE';
+    else if (activeBlock) currentStatus = 'OCCUPIED';
+    else if (upcomingBlock && targetDate === todayIST && new Date(upcomingBlock.startAt).getTime() - now.getTime() <= 30 * 60 * 1000) {
+      currentStatus = 'UPCOMING';
+    }
+
+    return {
+      key,
+      deviceId: isCombinedRow ? 'BOTH_PS5' : (deviceDoc?._id || null),
+      deviceCode: isCombinedRow ? 'BOTH-PS5' : (deviceDoc?.deviceCode || key),
+      deviceType: isCombinedRow ? 'PS5' : (deviceDoc?.deviceType || 'PS5'),
+      isCombinedBooking: isCombinedRow,
+      label,
+      subtitle,
+      status: deviceDoc?.status || (isMaint ? 'MAINTENANCE' : 'ACTIVE'),
+      currentStatus,
+      nextAvailableAt,
+      nextAvailableTime,
+      blocks: serialized,
+    };
+  };
+
+  const ps1Blocks = ps1 ? blockingBookings.filter((b) => matchesDevice(b, ps1._id)) : [];
+  const ps2Blocks = ps2 ? blockingBookings.filter((b) => matchesDevice(b, ps2._id)) : [];
+  const bothPs5Blocks = blockingBookings.filter(
+    (b) => (ps1 && matchesDevice(b, ps1._id)) || (ps2 && matchesDevice(b, ps2._id))
+  );
+  const poolBlocks = poolDevice ? blockingBookings.filter((b) => matchesDevice(b, poolDevice._id)) : [];
+
+  const rows = [];
+  if (ps1) {
+    rows.push(buildRow({ key: 'ps1', label: ps1.name, subtitle: 'Max 4 Players', deviceDoc: ps1, blocks: ps1Blocks }));
+  }
+  if (ps2) {
+    rows.push(buildRow({ key: 'ps2', label: ps2.name, subtitle: 'Max 4 Players', deviceDoc: ps2, blocks: ps2Blocks }));
+  }
+  if (ps1 && ps2) {
+    const bothMaint = ps1.status === 'MAINTENANCE' || ps2.status === 'MAINTENANCE';
+    rows.push(
+      buildRow({
+        key: 'both_ps5',
+        label: 'Book Both PS5',
+        subtitle: 'PS1 + PS2 • 2–8 Players',
+        deviceDoc: { status: bothMaint ? 'MAINTENANCE' : 'ACTIVE' },
+        blocks: bothPs5Blocks,
+        isCombinedRow: true,
+      })
+    );
+  }
+  if (poolDevice) {
+    rows.push(
+      buildRow({
+        key: 'pool',
+        label: poolDevice.name,
+        subtitle: '8-Ball Billiards',
+        deviceDoc: poolDevice,
+        blocks: poolBlocks,
+      })
+    );
+  }
+
+  return {
+    date: targetDate,
+    todayIST,
+    now: now.toISOString(),
+    nowTime: formatISTTime(now),
+    isClosed: Boolean(effectiveSchedule.isClosed),
+    closureReason: effectiveSchedule.reason || null,
+    openTime,
+    closeTime,
+    openAt: dayOpenAt,
+    closeAt: dayCloseAt,
+    rows,
+  };
 }
 

@@ -8,8 +8,9 @@ const router = express.Router();
 // All receptionist endpoints require authentication and Staff role (receptionist or admin)
 router.use(authenticate, requireStaff);
 
-// 1. Dashboard
+// 1. Dashboard & Equipment Availability Timeline
 router.get('/dashboard', receptionistController.getDashboardStats);
+router.get('/availability-timeline', receptionistController.getAvailabilityTimelineHandler);
 
 // 2. Customers
 router.get('/customers/search', receptionistController.searchCustomers);

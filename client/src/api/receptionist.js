@@ -1,8 +1,10 @@
 import { apiRequest } from './client.js';
 
 export const receptionistApi = {
-  // 1. Dashboard Live Metrics
+  // 1. Dashboard Live Metrics & Equipment Timeline
   getDashboardStats: () => apiRequest('/receptionist/dashboard'),
+  getAvailabilityTimeline: (date = '') =>
+    apiRequest(`/receptionist/availability-timeline${date ? `?date=${encodeURIComponent(date)}` : ''}`),
 
   // 2. Customer Lookup & Verification
   searchCustomers: (query) =>
