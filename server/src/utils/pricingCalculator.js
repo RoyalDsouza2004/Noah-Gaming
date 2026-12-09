@@ -446,3 +446,128 @@ export async function calculateSessionPrice({
     currency: pricingRule.currency || 'INR',
   };
 }
+
+/**
+ * Authoritative cumulative extension pricing calculator.
+ * Computes: New Extension Charge = Recalculated Total Session Price (cumulative) - Previously Billed Total.
+ * Prevents double-charging half-hour rates across consecutive extensions.
+ */
+export async function calculateCumulativeExtensionPrice({
+  booking,
+  extendedDurationHours,
+  freeHoursToApply = 0,
+  previousEndTime = null,
+}) {
+  const parsedExtHours = Number(extendedDurationHours);
+  const previousDurationHours =
+    Number(booking.duration) > 0
+      ? Number(booking.duration)
+      : Math.max(
+          0.5,
+          (new Date(booking.endAt).getTime() - new Date(booking.startAt).getTime()) / 3600000
+        );
+  const cumulativeDurationHours = Number((previousDurationHours + parsedExtHours).toFixed(4));
+
+  const isExclusiveSession = Boolean(
+    booking.game?.isExclusive ||
+      booking.gameClassification === 'EXCLUSIVE' ||
+      (booking.game?.name && /GTA/i.test(booking.game.name))
+  );
+
+  const targetDeviceIds =
+    Array.isArray(booking.devices) && booking.devices.length > 0
+      ? booking.devices.map((d) => d._id || d)
+      : [booking.device?._id || booking.device];
+
+  const cumulativePricing = await calculateSessionPrice({
+    deviceId: booking.device?._id || booking.device,
+    gameId: booking.isVenueSelection ? null : (booking.game?._id || booking.game || null),
+    pricingCategory: booking.gameClassification || (isExclusiveSession ? 'EXCLUSIVE' : null),
+    gameClassification: booking.gameClassification || (isExclusiveSession ? 'EXCLUSIVE' : null),
+    isVenueSelection: Boolean(booking.isVenueSelection),
+    durationMinutes: Math.round(cumulativeDurationHours * 60),
+    playersCount: booking.numberOfPlayers || 1,
+    isCombinedBooking: Boolean(booking.isCombinedBooking),
+    deviceIds: targetDeviceIds,
+    customerId: booking.customer?._id || booking.customer || null,
+    bookingDate: booking.bookingDate || null,
+    startTime: previousEndTime || booking.endTime || null,
+    bookingType: booking.bookingType || 'PRIVATE',
+    applyMembershipBenefit: false,
+  });
+
+  const previouslyBilledTotalPaise = Math.max(0, Math.round(Number(booking.totalAmount || 0)));
+  const previouslyBilledEffectivePaise = Math.max(
+    0,
+    previouslyBilledTotalPaise + Math.round(Number(booking.membershipDiscount || 0))
+  );
+
+  const cumulativeStandardTotalPaise = cumulativePricing.totalAmountPaise;
+  const standardIncrementalPaise = Math.max(
+    0,
+    cumulativeStandardTotalPaise - previouslyBilledEffectivePaise
+  );
+
+  let additionalAmountPaise = standardIncrementalPaise;
+  const appliedFreeHours = !isExclusiveSession ? Math.max(0, Math.min(parsedExtHours, Number(freeHoursToApply) || 0)) : 0;
+
+  if (appliedFreeHours > 0) {
+    const paidExtHours = Math.max(0, parsedExtHours - appliedFreeHours);
+    const billingType = cumulativePricing.pricingRule.billingType;
+    const ratePaise = cumulativePricing.pricingRule.ratePerUnitPaise;
+    const halfHourRatePaise = cumulativePricing.pricingRule.halfHourRatePaise;
+    const players = cumulativePricing.playersCount;
+
+    if (billingType === 'PER_PLAYER_HOURLY' && players > 1) {
+      const prevMemberPaise = Math.round(previouslyBilledEffectivePaise / players);
+      const newMemberCumPaise = computeDurationCostPaise({
+        hourlyPaise: ratePaise,
+        halfHourPaise: halfHourRatePaise,
+        durationMinutes: Math.round((previousDurationHours + paidExtHours) * 60),
+        players: 1,
+        billingType,
+      });
+      const memberIncrementalPaise = Math.max(0, newMemberCumPaise - prevMemberPaise);
+
+      const prevOthersPaise = previouslyBilledEffectivePaise - prevMemberPaise;
+      const newOthersCumPaise = computeDurationCostPaise({
+        hourlyPaise: ratePaise,
+        halfHourPaise: halfHourRatePaise,
+        durationMinutes: Math.round(cumulativeDurationHours * 60),
+        players: players - 1,
+        billingType,
+      });
+      const othersIncrementalPaise = Math.max(0, newOthersCumPaise - prevOthersPaise);
+
+      additionalAmountPaise = memberIncrementalPaise + othersIncrementalPaise;
+    } else {
+      const newCumPaidPaise = computeDurationCostPaise({
+        hourlyPaise: ratePaise,
+        halfHourPaise: halfHourRatePaise,
+        durationMinutes: Math.round((previousDurationHours + paidExtHours) * 60),
+        players: billingType === 'PER_DEVICE_HOURLY' ? 1 : players,
+        billingType,
+      });
+      additionalAmountPaise = Math.max(0, newCumPaidPaise - previouslyBilledEffectivePaise);
+    }
+  }
+
+  const membershipDiscountPaise = Math.max(0, standardIncrementalPaise - additionalAmountPaise);
+  const cumulativeTotalPaise = previouslyBilledTotalPaise + additionalAmountPaise;
+
+  return {
+    previousDurationHours,
+    extendedDurationHours: parsedExtHours,
+    cumulativeDurationHours,
+    previouslyBilledTotalPaise,
+    previouslyBilledEffectivePaise,
+    cumulativeStandardTotalPaise,
+    cumulativeTotalPaise,
+    standardIncrementalPaise,
+    additionalAmountPaise,
+    additionalAmountRupees: additionalAmountPaise / 100,
+    membershipDiscountPaise,
+    membershipDiscountRupees: membershipDiscountPaise / 100,
+    cumulativePricing,
+  };
+}

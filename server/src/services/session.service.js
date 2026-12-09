@@ -5,7 +5,7 @@ import Device from '../models/Device.js';
 import Game from '../models/Game.js';
 import User from '../models/User.js';
 import Payment from '../models/Payment.js';
-import { calculateSessionPrice } from '../utils/pricingCalculator.js';
+import { calculateCumulativeExtensionPrice } from '../utils/pricingCalculator.js';
 import { formatISTTime, formatISTDate } from '../utils/timeSlots.js';
 import { createNotification } from './notification.service.js';
 import { logReceptionistActivity } from './receptionist.service.js';
@@ -341,23 +341,20 @@ export async function extendGamingSession({
     throw err;
   }
 
-  // Calculate pricing for extension
-  const pricingResult = await calculateSessionPrice({
-    deviceId: booking.device._id,
-    gameId: booking.isVenueSelection ? null : (booking.game?._id || null),
-    pricingCategory: booking.gameClassification || null,
-    gameClassification: booking.gameClassification || null,
-    isVenueSelection: Boolean(booking.isVenueSelection),
-    isCombinedBooking: Boolean(booking.isCombinedBooking),
-    deviceIds: targetDeviceIds,
-    playersCount: booking.numberOfPlayers || 1,
-    durationMinutes: Math.round(parsedDuration * 60),
+  // Authoritative cumulative pricing for extension
+  const extPricing = await calculateCumulativeExtensionPrice({
+    booking,
+    extendedDurationHours: parsedDuration,
+    freeHoursToApply: 0,
+    previousEndTime: formatISTTime(previousEndAt),
   });
 
-  const additionalAmountPaise = pricingResult.totalAmountPaise || pricingResult.finalPricePaise || 0;
+  const additionalAmountPaise = extPricing.additionalAmountPaise;
+  const expectedNewBalance = (booking.balanceRemaining || 0) + additionalAmountPaise;
+  const payAmount = paymentAmountPaise > 0 ? Math.min(paymentAmountPaise, expectedNewBalance) : 0;
 
   // Handle immediate payment if provided
-  if (paymentAmountPaise > 0) {
+  if (payAmount > 0) {
     const now = new Date();
     const paymentId = `PAY-EXT-${now.toISOString().slice(0, 10).replace(/-/g, '')}-${Math.floor(10000 + Math.random() * 90000)}`;
     const payment = await Payment.create({
@@ -366,19 +363,19 @@ export async function extendGamingSession({
       customer: booking.customer,
       booking: booking._id,
       collectedBy: staffUser._id,
-      amount: paymentAmountPaise,
+      amount: payAmount,
       currency: 'INR',
       paymentMethod: paymentMethod === 'COUNTER_UPI' ? 'COUNTER_UPI' : 'CASH',
       paymentGateway: paymentMethod === 'COUNTER_UPI' ? 'OFFLINE_COUNTER_UPI' : 'OFFLINE_CASH',
       paymentStatus: 'PAID',
-      paymentPurpose: 'WALKIN_OFFLINE',
+      paymentPurpose: 'BOOKING_BALANCE',
       transactionReference: transactionReference || 'Extension Settlement',
       paidAt: now,
-      notes: `Extension payment of ₹${paymentAmountPaise / 100} collected by ${staffUser.name}`,
+      notes: `Extension payment of ₹${payAmount / 100} collected by ${staffUser.name}`,
     });
 
     booking.payments.push(payment._id);
-    booking.amountPaid = (booking.amountPaid || 0) + paymentAmountPaise;
+    booking.amountPaid = (booking.amountPaid || 0) + payAmount;
   }
 
   // Update Booking
@@ -386,6 +383,7 @@ export async function extendGamingSession({
   booking.endTime = newEndTime;
   booking.duration = (booking.duration || 1) + parsedDuration;
   booking.totalAmount = (booking.totalAmount || 0) + additionalAmountPaise;
+  booking.extensionTotalAmountPaise = (booking.extensionTotalAmountPaise || 0) + additionalAmountPaise;
   booking.balanceRemaining = Math.max(0, booking.totalAmount - (booking.amountPaid || 0));
   booking.sessionStatus = 'EXTENDED';
   booking.extensions.push({
@@ -401,6 +399,7 @@ export async function extendGamingSession({
     notes,
   });
   await booking.save();
+  await syncBookingFinancials(booking._id);
 
   // Update GamingSession
   session.scheduledEndAt = newEndAt;

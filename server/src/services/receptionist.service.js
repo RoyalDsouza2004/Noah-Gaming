@@ -11,7 +11,7 @@ import ActivityLog from '../models/ActivityLog.js';
 import GamingSession from '../models/GamingSession.js';
 import { createBookingAtomic, roundUpToNext30MinBoundary } from './booking.service.js';
 import { syncBookingFinancials } from './bookingFinancials.service.js';
-import { calculateSessionPrice, computeDurationCostPaise } from '../utils/pricingCalculator.js';
+import { calculateSessionPrice, calculateCumulativeExtensionPrice } from '../utils/pricingCalculator.js';
 import { generateReceipt } from '../utils/receiptGenerator.js';
 import { formatISTDate, formatISTTime, parseISTDateTime } from '../utils/timeSlots.js';
 import {
@@ -1086,38 +1086,6 @@ export async function previewSessionExtension({
     dateIST: booking.bookingDate,
   });
 
-  // Calculate standard extension pricing
-  const standardPricing = await calculateSessionPrice({
-    deviceId: booking.device._id,
-    gameId: booking.isVenueSelection ? null : (booking.game?._id || null),
-    pricingCategory: booking.gameClassification || (isExclusiveSession ? 'EXCLUSIVE' : null),
-    gameClassification: booking.gameClassification || (isExclusiveSession ? 'EXCLUSIVE' : null),
-    isVenueSelection: booking.isVenueSelection,
-    durationMinutes: Math.round(parsedDuration * 60),
-    playersCount: booking.numberOfPlayers,
-    isCombinedBooking: Boolean(booking.isCombinedBooking),
-    deviceIds: targetDeviceIds,
-    customerId: booking.customer?._id,
-    bookingDate: booking.bookingDate,
-    startTime: previousEndTime,
-    bookingType: booking.bookingType,
-    applyMembershipBenefit: false, // Standard base rate without auto deduction
-  });
-
-  const rate = standardPricing.pricingRule.ratePerUnitRupees;
-  const ratePaise = standardPricing.pricingRule.ratePerUnitPaise;
-  const halfHourRatePaise = standardPricing.pricingRule.halfHourRatePaise;
-  const halfHourRateRupees = standardPricing.pricingRule.halfHourRateRupees;
-  const billingType = standardPricing.pricingRule.billingType;
-  const billableUnits = billingType === 'PER_DEVICE_HOURLY' ? 1 : booking.numberOfPlayers;
-
-  let freeHoursApplied = 0;
-  let paidDurationHours = parsedDuration;
-  let additionalAmountRupees = standardPricing.totalAmountRupees;
-  let additionalAmountPaise = standardPricing.totalAmountPaise;
-  let membershipDiscountRupees = 0;
-  let calculationFormula = '';
-
   const canUseFreeHours = Boolean(
     useMembershipFreeHours &&
     quota.isEligibleForFreeHours &&
@@ -1125,41 +1093,39 @@ export async function previewSessionExtension({
     !isExclusiveSession
   );
 
-  if (canUseFreeHours) {
-    freeHoursApplied = Math.min(parsedDuration, quota.remainingHours);
-    paidDurationHours = Math.max(0, parsedDuration - freeHoursApplied);
-    additionalAmountPaise = computeDurationCostPaise({
-      hourlyPaise: ratePaise,
-      halfHourPaise: halfHourRatePaise,
-      durationMinutes: Math.round(paidDurationHours * 60),
-      players: billableUnits,
-      billingType,
-    });
-    additionalAmountRupees = additionalAmountPaise / 100;
-    membershipDiscountRupees = Math.max(0, standardPricing.totalAmountPaise - additionalAmountPaise) / 100;
+  const freeHoursApplied = canUseFreeHours ? Math.min(parsedDuration, quota.remainingHours) : 0;
+  const paidDurationHours = Math.max(0, parsedDuration - freeHoursApplied);
 
-    if (freeHoursApplied > 0 && paidDurationHours > 0) {
-      calculationFormula = `${freeHoursApplied}h Free (${quota.planName}) + ${paidDurationHours}h = ₹${additionalAmountRupees}`;
-    } else if (freeHoursApplied > 0 && paidDurationHours === 0) {
-      calculationFormula = `${freeHoursApplied}h Free (${quota.planName}) = ₹0`;
+  // Authoritative cumulative extension pricing:
+  // New Extension Charge = Recalculated Total Session Price (cumulative) - Previously Billed Total
+  const extPricing = await calculateCumulativeExtensionPrice({
+    booking,
+    extendedDurationHours: parsedDuration,
+    freeHoursToApply: freeHoursApplied,
+    previousEndTime,
+  });
+
+  const standardPricing = extPricing.cumulativePricing;
+  const rate = standardPricing.pricingRule.ratePerUnitRupees;
+  const halfHourRateRupees = standardPricing.pricingRule.halfHourRateRupees;
+  const billingType = standardPricing.pricingRule.billingType;
+  const billableUnits = billingType === 'PER_DEVICE_HOURLY' ? 1 : booking.numberOfPlayers;
+
+  const additionalAmountPaise = extPricing.additionalAmountPaise;
+  const additionalAmountRupees = extPricing.additionalAmountRupees;
+  const membershipDiscountRupees = extPricing.membershipDiscountRupees;
+  const cumulativeStandardRupees = extPricing.cumulativeStandardTotalPaise / 100;
+  const previouslyBilledRupees = extPricing.previouslyBilledEffectivePaise / 100;
+  let calculationFormula = '';
+
+  if (canUseFreeHours && freeHoursApplied > 0) {
+    if (paidDurationHours > 0) {
+      calculationFormula = `${freeHoursApplied}h Free (${quota.planName}) + ${paidDurationHours}h paid = ₹${additionalAmountRupees}`;
     } else {
-      calculationFormula = `₹${rate}/hr (+₹${halfHourRateRupees}/30m) × ${parsedDuration}h × ${billableUnits} = ₹${additionalAmountRupees}`;
+      calculationFormula = `${freeHoursApplied}h Free (${quota.planName}) = ₹${additionalAmountRupees}`;
     }
   } else {
-    // Option A: Cash / Counter Payment (0 free hours deducted)
-    additionalAmountRupees = standardPricing.totalAmountRupees;
-    additionalAmountPaise = standardPricing.totalAmountPaise;
-    freeHoursApplied = 0;
-    paidDurationHours = parsedDuration;
-    membershipDiscountRupees = 0;
-    const hrsLabel = standardPricing.hasHalfHour
-      ? `${standardPricing.completeHours}h @ ₹${rate}/hr + 30m @ ₹${halfHourRateRupees}`
-      : `₹${rate}/hr × ${parsedDuration}h`;
-    if (billingType === 'PER_DEVICE_HOURLY') {
-      calculationFormula = `${hrsLabel} = ₹${additionalAmountRupees} (Paid in Full)`;
-    } else {
-      calculationFormula = `${hrsLabel} × ${billableUnits} player${billableUnits > 1 ? 's' : ''} = ₹${additionalAmountRupees} (Paid in Full)`;
-    }
+    calculationFormula = `Total ${extPricing.cumulativeDurationHours}h (₹${cumulativeStandardRupees}) − Billed (₹${previouslyBilledRupees}) = ₹${additionalAmountRupees}`;
   }
 
   const gameDisplayName = booking.isVenueSelection
@@ -1185,7 +1151,12 @@ export async function previewSessionExtension({
     newEndTime,
     newEndAt,
     extendedDurationHours: parsedDuration,
+    previousDurationHours: extPricing.previousDurationHours,
+    cumulativeDurationHours: extPricing.cumulativeDurationHours,
+    previouslyBilledRupees: extPricing.previouslyBilledTotalPaise / 100,
+    cumulativeTotalRupees: extPricing.cumulativeTotalPaise / 100,
     hourlyRateRupees: rate,
+    halfHourRateRupees,
     billingType,
     pricingRuleName: standardPricing.pricingRule.name,
     calculationFormula,
@@ -1301,34 +1272,6 @@ export async function extendSession({
     dateIST: booking.bookingDate,
   });
 
-  const standardPricing = await calculateSessionPrice({
-    deviceId: booking.device._id,
-    gameId: booking.isVenueSelection ? null : (booking.game?._id || null),
-    pricingCategory: booking.gameClassification || (isExclusiveSession ? 'EXCLUSIVE' : null),
-    gameClassification: booking.gameClassification || (isExclusiveSession ? 'EXCLUSIVE' : null),
-    isVenueSelection: booking.isVenueSelection,
-    durationMinutes: Math.round(parsedDuration * 60),
-    playersCount: booking.numberOfPlayers,
-    isCombinedBooking: Boolean(booking.isCombinedBooking),
-    deviceIds: targetDeviceIds,
-    customerId: booking.customer?._id,
-    bookingDate: booking.bookingDate,
-    startTime: previousEndTime,
-    bookingType: booking.bookingType,
-    applyMembershipBenefit: false,
-  });
-
-  const ratePaise = standardPricing.pricingRule.ratePerUnitPaise;
-  const halfHourRatePaise = standardPricing.pricingRule.halfHourRatePaise;
-  const billingType = standardPricing.pricingRule.billingType;
-  const isPerPlayer = billingType === 'PER_PLAYER_HOURLY';
-  const players = booking.numberOfPlayers || 1;
-  const billableUnits = billingType === 'PER_DEVICE_HOURLY' ? 1 : players;
-
-  let freeHoursApplied = 0;
-  let paidDurationHours = parsedDuration;
-  let additionalAmountPaise = standardPricing.totalAmountPaise;
-
   const canApplyFreeHours = Boolean(
     useMembershipFreeHours &&
     quota.isEligibleForFreeHours &&
@@ -1336,64 +1279,43 @@ export async function extendSession({
     !isExclusiveSession
   );
 
-  if (canApplyFreeHours) {
-    freeHoursApplied = Math.min(parsedDuration, quota.remainingHours);
-    if (isPerPlayer && players > 1) {
-      // 1 eligible member gets free hours applied to their seat; additional players pay configured per-player rate
-      const memberPaidMins = Math.round(Math.max(0, parsedDuration - freeHoursApplied) * 60);
-      const memberCostPaise = computeDurationCostPaise({
-        hourlyPaise: ratePaise,
-        halfHourPaise: halfHourRatePaise,
-        durationMinutes: memberPaidMins,
-        players: 1,
-        billingType,
-      });
-      const otherPlayersCostPaise = computeDurationCostPaise({
-        hourlyPaise: ratePaise,
-        halfHourPaise: halfHourRatePaise,
-        durationMinutes: Math.round(parsedDuration * 60),
-        players: players - 1,
-        billingType,
-      });
-      additionalAmountPaise = memberCostPaise + otherPlayersCostPaise;
-    } else {
-      paidDurationHours = Math.max(0, parsedDuration - freeHoursApplied);
-      additionalAmountPaise = computeDurationCostPaise({
-        hourlyPaise: ratePaise,
-        halfHourPaise: halfHourRatePaise,
-        durationMinutes: Math.round(paidDurationHours * 60),
-        players: billableUnits,
-        billingType,
-      });
+  const freeHoursApplied = canApplyFreeHours ? Math.min(parsedDuration, quota.remainingHours) : 0;
+
+  const extPricing = await calculateCumulativeExtensionPrice({
+    booking,
+    extendedDurationHours: parsedDuration,
+    freeHoursToApply: freeHoursApplied,
+    previousEndTime,
+  });
+
+  const additionalAmountPaise = extPricing.additionalAmountPaise;
+  const extensionDiscountPaise = extPricing.membershipDiscountPaise;
+
+  if (canApplyFreeHours && freeHoursApplied > 0) {
+    let resolvedSubId = quota.subscriptionId || booking.membershipSubscription || null;
+    if (!resolvedSubId) {
+      const activeSub = await MembershipSubscription.findOne({
+        customer: booking.customer._id,
+        status: 'ACTIVE',
+        expirationDate: { $gt: new Date() },
+      }).sort({ expirationDate: -1 });
+      resolvedSubId = activeSub?._id || null;
     }
 
-    // Record MembershipUsage for the free hours consumed
-    if (freeHoursApplied > 0) {
-      let resolvedSubId = quota.subscriptionId || booking.membershipSubscription || null;
-      if (!resolvedSubId) {
-        const activeSub = await MembershipSubscription.findOne({
-          customer: booking.customer._id,
-          status: 'ACTIVE',
-          expirationDate: { $gt: new Date() },
-        }).sort({ expirationDate: -1 });
-        resolvedSubId = activeSub?._id || null;
-      }
-
-      if (resolvedSubId) {
-        await MembershipUsage.create({
-          customer: booking.customer._id,
-          subscription: resolvedSubId,
-          booking: booking._id,
-          device: booking.device._id,
-          game: booking.game?._id || null,
-          usageDate: booking.bookingDate,
-          startTime: previousEndTime,
-          endTime: newEndTime,
-          duration: Math.round(freeHoursApplied * 60),
-          status: 'COMPLETED',
-          notes: `Session extended +${parsedDuration}h using ${freeHoursApplied}h membership free allowance`,
-        });
-      }
+    if (resolvedSubId) {
+      await MembershipUsage.create({
+        customer: booking.customer._id,
+        subscription: resolvedSubId,
+        booking: booking._id,
+        device: booking.device._id,
+        game: booking.game?._id || null,
+        usageDate: booking.bookingDate,
+        startTime: previousEndTime,
+        endTime: newEndTime,
+        duration: Math.round(freeHoursApplied * 60),
+        status: 'COMPLETED',
+        notes: `Session extended +${parsedDuration}h using ${freeHoursApplied}h membership free allowance`,
+      });
     }
   }
 
@@ -1455,6 +1377,7 @@ export async function extendSession({
         totalAmount: additionalAmountPaise,
         balanceRemaining: additionalAmountPaise,
         extensionTotalAmountPaise: additionalAmountPaise,
+        membershipDiscount: extensionDiscountPaise,
       },
       $set: {
         endTime: newEndTime,

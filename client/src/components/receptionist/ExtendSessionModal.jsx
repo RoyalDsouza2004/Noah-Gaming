@@ -31,12 +31,24 @@ export const ExtendSessionModal = ({ session, onClose, onSuccess }) => {
 
   if (!session) return null;
 
-  // Fallback calculations in case preview is pending
-  const isExclusive = session.isGTA6 || session.game?.isExclusive || session.isExclusiveGame;
+  // Fallback calculations in case preview is pending (cumulative-aware)
+  const isExclusive = session.isGTA6 || session.game?.isExclusive || session.isExclusiveGame || session.gameClassification === 'EXCLUSIVE';
   const isPool = session.device?.deviceType === 'POOL';
   const defaultRate = isExclusive ? 150 : isPool ? 150 : 80;
-  const playersCount = isPool ? 1 : session.numberOfPlayers || 1;
-  const fallbackAdditionalRupees = defaultRate * extendedHours * playersCount;
+  const defaultHalfHour = isExclusive ? 80 : isPool ? 75 : 50;
+  const playersCount = isExclusive || isPool ? 1 : session.numberOfPlayers || 1;
+  const prevDuration = Number(session.duration) || 1;
+  const cumDuration = prevDuration + extendedHours;
+  const computeFallbackTotal = (hrs) => {
+    const mins = Math.round(hrs * 60);
+    const fullH = Math.floor(mins / 60);
+    const hasHalf = (mins % 60) >= 30;
+    return ((fullH * defaultRate) + (hasHalf ? defaultHalfHour : 0)) * playersCount;
+  };
+  const fallbackAdditionalRupees = Math.max(
+    0,
+    computeFallbackTotal(cumDuration) - (session.totalAmount != null ? Math.round(session.totalAmount / 100) : computeFallbackTotal(prevDuration))
+  );
 
   // Fetch authoritative preview from server
   useEffect(() => {
@@ -429,7 +441,7 @@ export const ExtendSessionModal = ({ session, onClose, onSuccess }) => {
             </button>
             <button
               type="submit"
-              disabled={submitting || (preview && !preview.canExtend)}
+              disabled={submitting || previewLoading || (preview && !preview.canExtend)}
               className="px-5 py-2.5 rounded-xl text-xs font-bold font-heading uppercase tracking-wider text-white bg-[#851B2B] hover:bg-[#6E1623] active:bg-[#5E121E] transition-all shadow-lg shadow-[#851B2B]/20 flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {submitting ? (
