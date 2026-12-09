@@ -9,6 +9,7 @@ import { calculateSessionPrice } from '../utils/pricingCalculator.js';
 import { formatISTTime, formatISTDate } from '../utils/timeSlots.js';
 import { createNotification } from './notification.service.js';
 import { logReceptionistActivity } from './receptionist.service.js';
+import { syncBookingFinancials } from './bookingFinancials.service.js';
 
 /**
  * Returns all active, extended, and awaiting receptionist sessions
@@ -502,6 +503,7 @@ export async function completeGamingSession({
   booking.actualDurationMinutes = actualDurationMinutes;
   booking.notes = notes ? `${booking.notes ? booking.notes + ' | ' : ''}${notes}` : booking.notes;
   await booking.save();
+  await syncBookingFinancials(booking._id);
 
   // Update GamingSession
   session.status = 'COMPLETED';

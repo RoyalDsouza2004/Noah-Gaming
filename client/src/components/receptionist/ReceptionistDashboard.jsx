@@ -2419,6 +2419,9 @@ export const ReceptionistDashboard = ({ onClose, initialTab = 'live', onTabChang
           session={checkoutModalSession}
           onClose={() => setCheckoutModalSession(null)}
           onSuccess={() => {
+            const completedId = checkoutModalSession._id;
+            setActiveSessions((prev) => prev.filter((s) => String(s._id) !== String(completedId)));
+            setCheckoutModalSession(null);
             refreshAllData();
           }}
         />

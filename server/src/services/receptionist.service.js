@@ -10,6 +10,7 @@ import MembershipSubscription from '../models/MembershipSubscription.js';
 import ActivityLog from '../models/ActivityLog.js';
 import GamingSession from '../models/GamingSession.js';
 import { createBookingAtomic, roundUpToNext30MinBoundary } from './booking.service.js';
+import { syncBookingFinancials } from './bookingFinancials.service.js';
 import { calculateSessionPrice, computeDurationCostPaise } from '../utils/pricingCalculator.js';
 import { generateReceipt } from '../utils/receiptGenerator.js';
 import { formatISTDate, formatISTTime, parseISTDateTime } from '../utils/timeSlots.js';
@@ -83,8 +84,9 @@ export async function getReceptionistDashboardStats() {
       bookingStatus: { $ne: 'CANCELLED' },
     }).populate('customer device devices game'),
     Booking.find({
-      sessionStatus: { $in: ['ACTIVE', 'EXTENDED'] },
-      bookingStatus: { $ne: 'CANCELLED' },
+      sessionStatus: { $in: ['ACTIVE', 'EXTENDED', 'TIME_EXPIRED', 'AWAITING_RECEPTIONIST'] },
+      bookingStatus: { $nin: ['COMPLETED', 'CANCELLED', 'REJECTED', 'EXPIRED'] },
+      sessionCompletedAt: null,
     }).populate('customer device devices game'),
     calculateRevenueMetrics({ range: 'today' }),
     Device.find({ status: { $ne: 'DELETED' } }).sort({ deviceCode: 1 }),
@@ -113,9 +115,11 @@ export async function getReceptionistDashboardStats() {
   let availablePS5Count = 0;
 
   const deviceStatuses = devices.map((dev) => {
-    // Find sessions currently running on this physical device
+    // Find sessions currently running on this physical device (supports combined Both PS5 bookings)
     const runningSessions = activeBookings.filter(
-      (b) => b.device?._id.toString() === dev._id.toString()
+      (b) =>
+        b.device?._id.toString() === dev._id.toString() ||
+        (Array.isArray(b.devices) && b.devices.some((d) => d?._id?.toString() === dev._id.toString()))
     );
 
     const hasPrivate = runningSessions.some(
@@ -860,7 +864,8 @@ export async function getActiveSessions() {
   const now = new Date();
   const sessions = await Booking.find({
     sessionStatus: { $in: ['ACTIVE', 'EXTENDED', 'TIME_EXPIRED', 'AWAITING_RECEPTIONIST'] },
-    bookingStatus: { $ne: 'CANCELLED' },
+    bookingStatus: { $nin: ['COMPLETED', 'CANCELLED', 'REJECTED', 'EXPIRED'] },
+    sessionCompletedAt: null,
   })
     .populate('customer device devices game payments')
     .sort({ endAt: 1 });
@@ -1509,6 +1514,8 @@ export async function extendSession({
     await gamingSession.save();
   }
 
+  await syncBookingFinancials(booking._id);
+
   await logReceptionistActivity({
     staffUser,
     action: 'EXTEND_SESSION',
@@ -1634,15 +1641,11 @@ export async function completeSession({
     });
 
     booking.payments.push(paymentRecord._id);
-    booking.amountPaid = (booking.amountPaid || 0) + payAmount;
-    booking.balanceRemaining = Math.max(0, booking.totalAmount - booking.amountPaid);
-    booking.paymentStatus =
-      booking.balanceRemaining === 0 ? 'PAID' : booking.amountPaid > 0 ? 'PARTIALLY_PAID' : 'PENDING';
-    if (booking.advanceRequired && booking.amountPaid >= (booking.advanceAmount || 0)) {
-      booking.isAdvancePaid = true;
-    }
     await booking.save();
   }
+
+  // Always sync paymentStatus, amountPaid, and balanceRemaining from confirmed Payment records
+  await syncBookingFinancials(booking._id);
 
   // Update or record membership usage if membership applied (always ensuring valid subscription ref)
   if (booking.membershipApplied && booking.customer) {
@@ -1839,19 +1842,21 @@ export async function collectReceptionistOfflinePayment({
     throw payErr;
   }
 
-  booking.payments.push(paymentRecord._id);
-  booking.amountPaid = lockedBooking.amountPaid;
-  booking.balanceRemaining = Math.max(0, booking.totalAmount - booking.amountPaid);
-  booking.paymentStatus = booking.balanceRemaining === 0 ? 'PAID' : 'PARTIALLY_PAID';
-  if (booking.advanceRequired && booking.amountPaid >= (booking.advanceAmount || 0)) {
-    booking.isAdvancePaid = true;
-  }
   if (booking.bookingStatus === 'PENDING') {
     booking.bookingStatus = 'CONFIRMED';
     booking.paymentExpiresAt = null;
   }
-
+  if (!booking.payments.some((id) => String(id) === String(paymentRecord._id))) {
+    booking.payments.push(paymentRecord._id);
+  }
   await booking.save();
+
+  const synced = await syncBookingFinancials(booking._id);
+  if (synced?.booking) {
+    booking.amountPaid = synced.booking.amountPaid;
+    booking.balanceRemaining = synced.booking.balanceRemaining;
+    booking.paymentStatus = synced.booking.paymentStatus;
+  }
 
   await logReceptionistActivity({
     staffUser,

@@ -20,6 +20,7 @@ import {
   sendPaymentSuccessEmail,
   sendMembershipActivationEmail,
 } from './email.service.js';
+import { syncBookingFinancials } from './bookingFinancials.service.js';
 
 function generatePaymentId() {
   const dateStr = formatISTDate(new Date()).replace(/-/g, '');
@@ -310,23 +311,14 @@ export async function verifyOnlinePayment({ orderId, paymentId, signature, userI
   });
   await payment.save();
 
-  // Update Booking Financial Records
-  const booking = await Booking.findById(payment.booking).populate('device game customer');
+  // Update Booking Financial Records via single source of truth
+  const synced = await syncBookingFinancials(payment.booking);
+  const booking = synced?.booking || (await Booking.findById(payment.booking).populate('device game customer'));
   if (booking) {
     const wasPending = booking.bookingStatus === 'PENDING';
-    booking.amountPaid = (booking.amountPaid || 0) + payment.amount;
-    booking.balanceRemaining = Math.max(0, booking.totalAmount - booking.amountPaid);
-
     if (payment.paymentPurpose === 'GTA6_ADVANCE') {
       booking.isAdvancePaid = true;
     }
-
-    if (booking.balanceRemaining === 0) {
-      booking.paymentStatus = 'PAID';
-    } else {
-      booking.paymentStatus = 'PARTIALLY_PAID';
-    }
-
     booking.bookingStatus = 'CONFIRMED';
     booking.paymentExpiresAt = null; // Clear temporary hold
     await booking.save();
@@ -488,14 +480,12 @@ export async function processWebhookEvent({ event, payload, signature, rawBody }
 
     // 1. If linked to a booking
     if (payment.booking) {
-      const booking = await Booking.findById(payment.booking);
+      const synced = await syncBookingFinancials(payment.booking);
+      const booking = synced?.booking || (await Booking.findById(payment.booking));
       if (booking) {
-        booking.amountPaid = (booking.amountPaid || 0) + payment.amount;
-        booking.balanceRemaining = Math.max(0, booking.totalAmount - booking.amountPaid);
         if (payment.paymentPurpose === 'GTA6_ADVANCE') {
           booking.isAdvancePaid = true;
         }
-        booking.paymentStatus = booking.balanceRemaining === 0 ? 'PAID' : 'PARTIALLY_PAID';
         booking.bookingStatus = 'CONFIRMED';
         booking.paymentExpiresAt = null;
         await booking.save();
@@ -780,18 +770,22 @@ export async function recordOfflinePayment({
 
   await payment.save();
 
-  // Update Booking Financials
-  booking.amountPaid = (booking.amountPaid || 0) + amountPaise;
-  booking.balanceRemaining = Math.max(0, booking.totalAmount - booking.amountPaid);
+  // Update Booking Financials via single source of truth
   if (isAdvance) {
     booking.isAdvancePaid = true;
   }
-
-  booking.paymentStatus = booking.balanceRemaining === 0 ? 'PAID' : 'PARTIALLY_PAID';
   booking.bookingStatus = 'CONFIRMED';
   booking.paymentExpiresAt = null;
-  booking.payments.push(payment._id);
+  if (!booking.payments.some((id) => String(id) === String(payment._id))) {
+    booking.payments.push(payment._id);
+  }
   await booking.save();
+  const synced = await syncBookingFinancials(booking._id);
+  if (synced?.booking) {
+    booking.amountPaid = synced.booking.amountPaid;
+    booking.balanceRemaining = synced.booking.balanceRemaining;
+    booking.paymentStatus = synced.booking.paymentStatus;
+  }
 
   // Audit Log
   await ActivityLog.create({
