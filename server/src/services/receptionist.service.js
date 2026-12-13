@@ -521,6 +521,7 @@ export async function createWalkInBooking({
   useMembershipFreeHours = false,
   isCombinedBooking = false,
   bookingScope = null,
+  allowPastBooking = false,
 }) {
   const now = new Date();
   const todayIST = formatISTDate(now);
@@ -545,6 +546,7 @@ export async function createWalkInBooking({
     isWalkIn: true,
     isCombinedBooking: Boolean(isCombinedBooking || bookingScope === 'BOTH_PS5' || String(deviceId) === 'BOTH_PS5'),
     bookingScope,
+    allowPastBooking: Boolean(allowPastBooking),
   });
 
   // 2. Mark as Walk-In

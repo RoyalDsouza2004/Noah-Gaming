@@ -485,6 +485,7 @@ export async function createBookingAtomic({
   isWalkIn = false,
   isCombinedBooking = false,
   bookingScope = null,
+  allowPastBooking = false,
 }) {
   // 0. Idempotency Check: if identical idempotencyKey was already submitted by this customer, return that booking
   if (idempotencyKey && customerId) {
@@ -644,9 +645,9 @@ export async function createBookingAtomic({
   const durationMinutes = Math.round(durationHours * 60);
   const endAt = new Date(startAt.getTime() + durationMinutes * 60 * 1000);
 
-  // Validate start is not in the past
+  // Validate start is not in the past (unless internal backfill explicitly allows past)
   const now = new Date();
-  if (startAt.getTime() < now.getTime() - 2 * 60 * 1000) {
+  if (!allowPastBooking && startAt.getTime() < now.getTime() - 2 * 60 * 1000) {
     // 2-min clock skew tolerance
     const err = new Error('Cannot book sessions in the past. Please select an upcoming time slot.');
     err.status = 400;
